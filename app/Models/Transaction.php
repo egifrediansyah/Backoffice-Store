@@ -1,0 +1,351 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Transaction extends Model
+{
+    public const PAY_UNPAID = 'UNPAID';
+
+    public const PAY_PAID = 'PAID';
+
+    public const PAY_EXPIRED = 'EXPIRED';
+
+    public const PAY_FAILED = 'FAILED';
+
+    public const PAY_REFUNDED = 'REFUNDED';
+
+    public const ORDER_PENDING = 'PENDING';
+
+    public const ORDER_PROCESSING = 'PROCESSING';
+
+    public const ORDER_SUCCESS = 'SUCCESS';
+
+    public const ORDER_FAILED = 'FAILED';
+
+    protected $fillable = [
+        'invoice_no',
+        'customer_phone',
+        'product_id',
+        'product_code',
+        'product_name',
+        'quantity',
+        'game_id',
+        'server_id',
+        'nickname',
+        'sell_price',
+        'unique_code',
+        'cost_price',
+        'payment_fee',
+        'net_profit',
+        'payment_status',
+        'order_status',
+        'tripay_reference',
+        'tripay_qr_url',
+        'tripay_checkout_url',
+        'payment_expired_at',
+        'paid_at',
+        'supplier_trx_id',
+        'supplier_ref_id',
+        'unit_results',
+        'serial_number',
+        'fail_reason',
+        'completed_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'quantity' => 'integer',
+            'sell_price' => 'integer',
+            'unique_code' => 'integer',
+            'cost_price' => 'integer',
+            'payment_fee' => 'integer',
+            'net_profit' => 'integer',
+            'unit_results' => 'array',
+            'payment_expired_at' => 'datetime',
+            'paid_at' => 'datetime',
+            'completed_at' => 'datetime',
+        ];
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
+    }
+
+    public function recalculateProfit(): int
+    {
+        return (int) $this->sell_price - (int) $this->cost_price - (int) $this->payment_fee;
+    }
+
+    public function formattedAccountLabel(): string
+    {
+        return self::formatAccountLabel(
+            (string) $this->game_id,
+            $this->server_id,
+            $this->nickname
+        );
+    }
+
+    public static function formatAccountLabel(string $gameId, ?string $serverId = null, ?string $nickname = null): string
+    {
+        $cleanGameId = trim($gameId);
+        $cleanServerId = trim((string) $serverId);
+        $cleanNickname = trim((string) $nickname);
+
+        if ($cleanNickname !== '') {
+            return $cleanServerId !== ''
+                ? "{$cleanNickname} ({$cleanGameId} - {$cleanServerId})"
+                : "{$cleanNickname} ({$cleanGameId})";
+        }
+
+        return $cleanServerId !== ''
+            ? "{$cleanGameId} ({$cleanServerId})"
+            : $cleanGameId;
+    }
+
+    public function effectiveQuantity(): int
+    {
+        return max(1, (int) ($this->quantity ?? 1));
+    }
+
+    public function effectiveSupplierRefId(): string
+    {
+        return $this->supplier_ref_id ?: $this->invoice_no;
+    }
+
+    public function unitSupplierRefId(int $unitIndex): string
+    {
+        $base = $this->effectiveSupplierRefId();
+
+        return $this->effectiveQuantity() <= 1 ? $base : "{$base}-U{$unitIndex}";
+    }
+
+    public function nextSupplierRefId(): string
+    {
+        $current = $this->effectiveSupplierRefId();
+
+        if (preg_match('/^(.*)-R(\d+)$/', $current, $matches) === 1) {
+            return $matches[1].'-R'.((int) $matches[2] + 1);
+        }
+
+        return "{$this->invoice_no}-R1";
+    }
+
+    /**
+     * Summarize per-unit execution status when a transaction spans multiple units.
+     *
+     * @return array{total: int, success: int, failed: int, processing: int}|null
+     */
+    public function unitSummary(): ?array
+    {
+        if (! is_array($this->unit_results) || $this->unit_results === []) {
+            return null;
+        }
+
+        $summary = [
+            'total' => count($this->unit_results),
+            'success' => 0,
+            'failed' => 0,
+            'processing' => 0,
+        ];
+
+        foreach ($this->unit_results as $unit) {
+            $status = (string) ($unit['status'] ?? '');
+            if ($status === self::ORDER_SUCCESS) {
+                $summary['success']++;
+            } elseif ($status === self::ORDER_FAILED) {
+                $summary['failed']++;
+            } else {
+                $summary['processing']++;
+            }
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Build a human-readable operational diagnosis for operator transaction tracking.
+     *
+     * @return array{
+     *     level: 'danger'|'warning'|'info'|'success'|'muted',
+     *     title: string,
+     *     detail: string,
+     *     recommendation: ?string,
+     *     raw_reason: ?string,
+     *     stage: int,
+     * }
+     */
+    public function diagnosis(): array
+    {
+        $rawReason = trim((string) ($this->fail_reason ?? ''));
+        $rawForDisplay = $rawReason !== '' ? $rawReason : null;
+
+        if ($this->payment_status === self::PAY_REFUNDED) {
+            return [
+                'level' => 'warning',
+                'title' => 'Dana Sudah Di-refund',
+                'detail' => $rawReason !== '' ? $rawReason : 'Pembayaran telah dikembalikan ke pembeli (profit Rp 0).',
+                'recommendation' => null,
+                'raw_reason' => $rawForDisplay,
+                'stage' => 3,
+            ];
+        }
+
+        if ($this->payment_status === self::PAY_FAILED) {
+            return [
+                'level' => 'danger',
+                'title' => 'Gagal Membuat Tagihan Pembayaran',
+                'detail' => $rawReason !== '' ? $rawReason : 'Terjadi kendala saat membuat QRIS / tagihan pembayaran.',
+                'recommendation' => 'Minta pembeli ulangi order atau cek log payment gateway.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 1,
+            ];
+        }
+
+        if ($this->payment_status === self::PAY_EXPIRED || ($this->payment_status === self::PAY_UNPAID && $this->payment_expired_at?->isPast())) {
+            return [
+                'level' => 'muted',
+                'title' => 'Pembayaran Kedaluwarsa',
+                'detail' => 'Batas waktu transfer QRIS sudah berakhir tanpa pembayaran yang terdeteksi masuk.',
+                'recommendation' => 'Jika pembeli mengaku sudah bayar, wajib cek mutasi GoPay Merchant sebelum Konfirmasi Bayar.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 1,
+            ];
+        }
+
+        if ($this->payment_status === self::PAY_UNPAID) {
+            return [
+                'level' => 'warning',
+                'title' => 'Menunggu Pembayaran QRIS',
+                'detail' => $this->unique_code > 0
+                    ? "Menunggu transfer pas nominal (+kode unik {$this->unique_code}) ke GoPay Merchant."
+                    : 'Pembeli belum menyelesaikan pembayaran QRIS.',
+                'recommendation' => 'Otomatis berubah PAID saat notifikasi mutasi GoPay Merchant masuk.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 1,
+            ];
+        }
+
+        if ($this->order_status === self::ORDER_SUCCESS) {
+            return [
+                'level' => 'success',
+                'title' => 'Topup Berhasil Terkirim',
+                'detail' => $this->serial_number
+                    ? 'Transaksi selesai dengan SN/Ref dari supplier.'
+                    : 'Pesanan selesai diproses oleh TokoVoucher.',
+                'recommendation' => null,
+                'raw_reason' => $rawForDisplay,
+                'stage' => 3,
+            ];
+        }
+
+        if ($this->order_status === self::ORDER_PENDING) {
+            return [
+                'level' => 'info',
+                'title' => 'Menunggu Antrean Kirim ke Supplier',
+                'detail' => 'Pembayaran diterima; order sedang menunggu worker antrean dikirim ke TokoVoucher.',
+                'recommendation' => 'Jika tetap PENDING > 1 menit, klik Retry TokoVoucher.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        if ($this->order_status === self::ORDER_PROCESSING) {
+            $elapsedMinutes = $this->paid_at ? (int) $this->paid_at->diffInMinutes(now()) : 0;
+
+            return [
+                'level' => $elapsedMinutes >= 5 ? 'warning' : 'info',
+                'title' => $elapsedMinutes >= 5
+                    ? "Menunggu Balasan Supplier ({$elapsedMinutes} mnt)"
+                    : 'Sedang Diproses TokoVoucher',
+                'detail' => 'Order sudah dikirim ke TokoVoucher dan sedang menunggu hasil final (Sukses / Gagal).',
+                'recommendation' => $elapsedMinutes >= 5
+                    ? 'Klik Cek Status TokoVoucher untuk menarik status terbaru.'
+                    : 'Status dipantau otomatis tiap 1 menit.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        $reasonLower = mb_strtolower($rawReason);
+
+        if (str_contains($reasonLower, 'pembeli minta refund')) {
+            return [
+                'level' => 'danger',
+                'title' => 'Pembeli Mengajukan Refund',
+                'detail' => 'Pembeli memilih opsi refund dan telah mengirimkan data rekening/e-wallet tujuan.',
+                'recommendation' => 'Transfer dana ke tujuan pembeli lalu klik Tandai Refund.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        if (str_contains($reasonLower, 'double_diamond_limit') || str_contains($reasonLower, 'first top up') || str_contains($reasonLower, 'kuota')) {
+            return [
+                'level' => 'danger',
+                'title' => 'Kuota First Top Up Sudah Terpakai',
+                'detail' => 'Akun MLBB ini pernah mengisi paket First Top Up sebelumnya (bonus 2x hanya berlaku 1x per akun).',
+                'recommendation' => 'Alihkan ke Diamond Reguler, Tanya Pembeli (WA), atau Tandai Refund.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        if (str_contains($reasonLower, 'cross_border') || str_contains($reasonLower, 'region') || str_contains($reasonLower, 'country')) {
+            return [
+                'level' => 'danger',
+                'title' => 'Akun Region Luar Indonesia',
+                'detail' => 'Produk server ID ditolak supplier karena akun MLBB terdaftar di region luar Indonesia.',
+                'recommendation' => 'Pilih produk Global di dropdown lalu klik Alihkan & Proses, atau kirim opsi ke WA pembeli.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        if (str_contains($reasonLower, 'saldo') || str_contains($reasonLower, 'balance') || str_contains($reasonLower, 'deposit') || str_contains($reasonLower, 'insufficient')) {
+            return [
+                'level' => 'danger',
+                'title' => 'Saldo TokoVoucher Tidak Cukup',
+                'detail' => 'Order ditolak karena saldo deposit di akun TokoVoucher tidak mencukupi.',
+                'recommendation' => 'Isi saldo di menu Saldo TokoVoucher lalu klik Retry TokoVoucher.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        if (str_contains($reasonLower, 'gangguan') || str_contains($reasonLower, 'maintenance') || str_contains($reasonLower, 'close') || str_contains($reasonLower, 'nonaktif') || str_contains($reasonLower, 'tutup')) {
+            return [
+                'level' => 'danger',
+                'title' => 'Produk Gangguan / Tutup di Supplier',
+                'detail' => 'Item di TokoVoucher sedang mengalami gangguan atau dinonaktifkan sementara.',
+                'recommendation' => 'Alihkan ke produk alternatif yang aktif atau proses Refund ke pembeli.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        if (str_contains($reasonLower, 'salah') || str_contains($reasonLower, 'invalid') || str_contains($reasonLower, 'tidak ditemukan') || str_contains($reasonLower, 'wrong')) {
+            return [
+                'level' => 'danger',
+                'title' => 'ID / Server Game Tidak Valid',
+                'detail' => 'Supplier menolak transaksi karena User ID atau Server ID tidak valid / tidak ditemukan.',
+                'recommendation' => 'Hubungi pembeli via Chat WA untuk cek ulang ID atau proses Refund.',
+                'raw_reason' => $rawForDisplay,
+                'stage' => 2,
+            ];
+        }
+
+        return [
+            'level' => 'danger',
+            'title' => 'Topup Gagal di Supplier',
+            'detail' => $rawReason !== '' ? $rawReason : 'TokoVoucher mengembalikan status gagal tanpa keterangan rinci.',
+            'recommendation' => 'Buka Detail & Log untuk memeriksa respons supplier, coba Retry, atau proses Refund.',
+            'raw_reason' => $rawForDisplay,
+            'stage' => 2,
+        ];
+    }
+}

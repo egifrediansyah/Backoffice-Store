@@ -1,0 +1,16 @@
+{
+  "name": "mystre-wa-baileys-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local WhatsApp Baileys HTTP bridge for MYSTRE Store Laravel bot",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.1",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4",
+    "qrcode-terminal": "^0.12.0"
+  }
+}
