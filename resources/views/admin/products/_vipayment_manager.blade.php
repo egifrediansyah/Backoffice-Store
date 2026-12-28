@@ -36,7 +36,7 @@
                 <p id="vpm-brand-empty" role="status" class="hidden px-3 py-2 text-slate-500">Game atau brand tidak ditemukan.</p>
             </div>
         </div>
-        <select id="vpm-region" aria-label="Region VIPayment" class="min-w-0 rounded-xl border border-slate-200 px-3 py-2 disabled:opacity-50" disabled>
+        <select id="vpm-region" aria-label="Region atau varian VIPayment" class="min-w-0 rounded-xl border border-slate-200 px-3 py-2 disabled:opacity-50" disabled>
             <option value="">Semua region</option>
         </select>
         <select id="vpm-import-status" aria-label="Status produk di toko" class="rounded-xl border border-slate-200 px-3 py-2">
@@ -308,27 +308,38 @@
             reload();
         }
     }
-    function regionLabel(region) {
-        if (region === 'Region belum diketahui') return 'Region belum terverifikasi';
-        if (region === 'Varian A (region belum diketahui)') return 'Varian A (region belum terverifikasi)';
-        return region;
+    function hasCatalogRegion(region) {
+        return Boolean(region) && region !== 'Region belum diketahui' && region !== 'Varian A (region belum diketahui)';
     }
-    function renderRegions(regions) {
+    const variantPrefix = 'variant:';
+    function renderRegions(regions, variants = []) {
         const select = $('vpm-region');
         const selected = select.value;
-        select.replaceChildren(new Option('Semua region', ''), ...regions.map(region => new Option(regionLabel(region), region)));
-        select.value = regions.includes(selected) ? selected : '';
+        const knownRegions = regions.filter(hasCatalogRegion);
+        const options = [new Option('Semua region', ''), ...knownRegions.map(region => new Option(region, region))];
+        const variantOptions = variants.map(variant => new Option(`Varian ${variant}`, `${variantPrefix}${variant}`));
+        if (variantOptions.length) {
+            const group = document.createElement('optgroup');
+            group.label = 'Varian VIPayment';
+            group.append(...variantOptions);
+            options.push(group);
+        }
+        select.replaceChildren(...options);
+        select.value = selected;
+        if (select.selectedIndex < 0) select.value = '';
     }
-    function regionBadge(region) {
-        const color = new Map([
+    function catalogBadge(item) {
+        const region = item.catalog_region;
+        const isRegion = hasCatalogRegion(region);
+        const label = isRegion ? region : (item.jenis_name || '').trim();
+        if (!label) return '';
+        const color = isRegion ? (new Map([
             ['Indonesia (ID)', 'bg-emerald-100 text-emerald-900'],
             ['Filipina (PH)', 'bg-sky-100 text-sky-900'],
             ['Global', 'bg-violet-100 text-violet-900'],
-            ['Varian A (region belum diketahui)', 'bg-amber-100 text-amber-900'],
-            ['Region belum diketahui', 'bg-slate-100 text-slate-700'],
-        ]).get(region) || 'bg-indigo-100 text-indigo-900';
+        ]).get(region) || 'bg-indigo-100 text-indigo-900') : 'bg-slate-100 text-slate-700';
 
-        return `<div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs"><span class="font-medium text-slate-600">Region :</span><span class="rounded-full px-2 py-0.5 font-semibold ${color}">${esc(regionLabel(region))}</span></div>`;
+        return `<div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs"><span class="font-medium text-slate-600">${isRegion ? 'Region' : 'Kategori VIPayment'} :</span><span class="rounded-full px-2 py-0.5 font-semibold ${color}">${esc(label)}</span></div>`;
     }
     function renderMeta() {
         if (!(catalog.brands || []).some(item => item.name === selectedBrand)) {
@@ -375,11 +386,15 @@
         state('Memuat produk...');
         controls();
         const sort = $('vpm-sort').value;
+        const regionOrVariant = $('vpm-region').value;
+        const isVariant = regionOrVariant.startsWith(variantPrefix);
         const params = new URLSearchParams({
             page, per_page: 25,
             search: $('vpm-search').value.trim(),
             brand: selectedBrand,
-            catalog_region: $('vpm-region').value,
+            ...(isVariant
+                ? { catalog_variant: regionOrVariant.slice(variantPrefix.length) }
+                : { catalog_region: regionOrVariant }),
             import_status: $('vpm-import-status').value,
             available: $('vpm-stock').value,
             sort_by: sort === 'brand' ? 'operator_name' : 'cost_price',
@@ -394,8 +409,8 @@
                 state(canManage ? 'Cache katalog telah kedaluwarsa. Klik Ambil katalog untuk memperbarui.' : 'Katalog belum tersedia.');
                 return;
             }
-            renderRegions(result.catalog_regions || []);
-            if (params.get('catalog_region') && !$('vpm-region').value) {
+            renderRegions(result.catalog_regions || [], result.catalog_variants || []);
+            if (regionOrVariant && !$('vpm-region').value) {
                 reload();
                 return;
             }
@@ -412,7 +427,7 @@
             } else {
                 $('vpm-tbody').innerHTML = items.map(item => `<tr>
                     ${canManage ? `<td class="p-3">${item.is_imported ? '' : `<input type="checkbox" data-select="${esc(item.key)}" aria-label="Pilih ${esc(item.provider_code)}">`}</td>` : ''}
-                    <td class="p-3"><div class="font-semibold text-slate-900">${esc(item.local_name || item.name)}</div><div class="text-xs text-slate-500">${esc(item.operator_name)} · ${esc(item.provider_code)}</div>${regionBadge(item.catalog_region)}</td>
+                    <td class="p-3"><div class="font-semibold text-slate-900">${esc(item.local_name || item.name)}</div><div class="text-xs text-slate-500">${esc(item.operator_name)} · ${esc(item.provider_code)}</div>${catalogBadge(item)}</td>
                     <td class="whitespace-nowrap p-3 text-right">${fmt(item.cost_price)}</td>
                     <td class="whitespace-nowrap p-3 text-right font-semibold">${fmt(item.is_imported ? item.local_sell_price : recommended(item.cost_price))}</td>
                     <td class="p-3 text-xs ${item.available ? 'text-emerald-700' : 'text-rose-700'}">${item.available ? 'Tersedia' : 'Kosong'}</td>

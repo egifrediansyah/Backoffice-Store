@@ -90,6 +90,49 @@ class VipaymentProductManagerTest extends TestCase
         $this->assertDatabaseCount('products', 0);
     }
 
+    public function test_web_variant_filter_uses_supplier_labels_without_changing_regions(): void
+    {
+        Http::preventStrayRequests();
+        $base = [
+            'service_type' => 'game',
+            'operator_name' => 'Mobile Legends',
+            'jenis_name' => 'Mobile Legends',
+            'name' => '5 Diamonds',
+            'region' => 'ID',
+            'cost_price' => 1000,
+            'available' => true,
+        ];
+        Cache::put(VipaymentCatalogManagerService::SNAPSHOT_CACHE_KEY, [
+            'fetched_at' => now()->toIso8601String(),
+            'tier' => 'basic',
+            'items' => [
+                [...$base, 'provider_code' => 'MLA5-S13'],
+                [...$base, 'provider_code' => 'ML5B', 'jenis_name' => 'Mobile Legends B'],
+                [...$base, 'provider_code' => 'MLPH5', 'region' => 'PH'],
+                [...$base, 'provider_code' => 'FF5', 'operator_name' => 'Free Fire', 'jenis_name' => 'Free Fire'],
+            ],
+        ]);
+        $this->actingAs(User::factory()->create());
+        $url = '/admin/products/vipayment/items';
+
+        $this->getJson($url.'?catalog_variant=A')->assertOk()
+            ->assertJsonPath('catalog_variants', ['A', 'B'])
+            ->assertJsonPath('filtered_keys', ['game:MLA5-S13']);
+        $this->getJson($url.'?catalog_variant=B')->assertOk()
+            ->assertJsonPath('filtered_keys', ['game:ML5B'])
+            ->assertJsonPath('items.0.region', 'ID')
+            ->assertJsonPath('items.0.catalog_region', 'Region belum diketahui');
+        $this->getJson($url.'?brand=Free%20Fire')->assertOk()
+            ->assertJsonPath('catalog_variants', [])
+            ->assertJsonPath('filtered_keys', ['game:FF5']);
+        $this->getJson($url.'?catalog_variant=Z')->assertOk()
+            ->assertJsonPath('filtered_keys', []);
+
+        $legacy = app(VipaymentCatalogManagerService::class)->queryItems(['catalog_variant' => 'B'], includeCatalogRegions: true);
+        $this->assertArrayNotHasKey('catalog_variants', $legacy);
+        $this->assertSame(4, $legacy['meta']['total']);
+    }
+
     public function test_ace_racer_catalog_region_override_is_scoped_to_s17_and_s48(): void
     {
         Http::preventStrayRequests();

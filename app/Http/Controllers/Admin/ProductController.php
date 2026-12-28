@@ -334,7 +334,7 @@ class ProductController extends Controller
 
     public function vipaymentItems(Request $request, VipaymentCatalogManagerService $manager): JsonResponse
     {
-        return response()->json($manager->queryItems($request->all(), includeCatalogRegions: true));
+        return response()->json($manager->queryItems($request->all(), includeCatalogRegions: true, includeCatalogVariants: true));
     }
 
     public function fetchVipaymentCatalog(

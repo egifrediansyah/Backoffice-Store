@@ -204,7 +204,7 @@ class VipaymentCatalogManagerService
      * @param  array<string, mixed>|null  $snapshot
      * @return array<string, mixed>
      */
-    public function queryItems(array $filters = [], ?array $snapshot = null, bool $includeCatalogRegions = false): array
+    public function queryItems(array $filters = [], ?array $snapshot = null, bool $includeCatalogRegions = false, bool $includeCatalogVariants = false): array
     {
         $payload = $this->buildViewPayload($snapshot, $includeCatalogRegions);
         $items = collect($payload['items'] ?? []);
@@ -222,6 +222,14 @@ class VipaymentCatalogManagerService
                 ->filter(fn (array $item): bool => $brand === '' || $item['operator_name'] === $brand)
                 ->pluck('catalog_region')->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
         }
+        $variant = $includeCatalogVariants && is_string($filters['catalog_variant'] ?? null)
+            ? trim($filters['catalog_variant'])
+            : '';
+        $catalogVariants = $includeCatalogVariants
+            ? $items->filter(fn (array $item): bool => $brand === '' || $item['operator_name'] === $brand)
+                ->map(fn (array $item): ?string => $this->catalogVariant($item))
+                ->filter()->unique()->sort()->values()->all()
+            : [];
         $avail = trim((string) ($filters['available'] ?? ''));
         $importStatus = trim((string) ($filters['import_status'] ?? ''));
         $onlyPopular = filter_var($filters['only_popular'] ?? false, FILTER_VALIDATE_BOOLEAN);
@@ -238,6 +246,7 @@ class VipaymentCatalogManagerService
             $brand,
             $category,
             $catalogRegion,
+            $variant,
             $avail,
             $importStatus,
             $onlyPopular,
@@ -260,6 +269,9 @@ class VipaymentCatalogManagerService
                 return false;
             }
             if ($catalogRegion !== '' && $it['catalog_region'] !== $catalogRegion) {
+                return false;
+            }
+            if ($variant !== '' && $this->catalogVariant($it) !== $variant) {
                 return false;
             }
             if ($avail === 'available' && ! $it['available']) {
@@ -311,6 +323,7 @@ class VipaymentCatalogManagerService
             'items' => $pagedItems,
             'filtered_keys' => $sortedValues->pluck('key')->all(),
             ...($includeCatalogRegions ? ['catalog_regions' => $catalogRegions] : []),
+            ...($includeCatalogVariants ? ['catalog_variants' => $catalogVariants] : []),
             'meta' => [
                 'current_page' => $safePage,
                 'last_page' => $lastPage,
@@ -318,6 +331,21 @@ class VipaymentCatalogManagerService
                 'total' => $total,
             ],
         ];
+    }
+
+    /** @param array<string, mixed> $item */
+    private function catalogVariant(array $item): ?string
+    {
+        if ($item['service_type'] !== 'game') {
+            return null;
+        }
+
+        if (preg_match('/^Mobile Legends\s+([AB])$/iD', trim($item['jenis_name']), $matches) === 1) {
+            return strtoupper($matches[1]);
+        }
+
+        // Preserve the existing A classification for catalog entries identified by SKU.
+        return ($item['catalog_region'] ?? null) === 'Varian A (region belum diketahui)' ? 'A' : null;
     }
 
     /**
