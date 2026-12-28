@@ -3,7 +3,6 @@
 use App\Http\Controllers\Api\BaileysWebhookController;
 use App\Http\Controllers\Api\QrisMutationWebhookController;
 use App\Http\Controllers\Api\StarSenderWebhookController;
-use App\Http\Controllers\Api\TokovoucherCallbackController;
 use App\Http\Controllers\Api\TripayCallbackController;
 use App\Http\Controllers\Api\V1\Backoffice\AuthController;
 use App\Http\Controllers\Api\V1\Backoffice\DashboardController;
@@ -11,13 +10,14 @@ use App\Http\Controllers\Api\V1\Backoffice\InboxController;
 use App\Http\Controllers\Api\V1\Backoffice\ManagementController;
 use App\Http\Controllers\Api\V1\Backoffice\ProductController;
 use App\Http\Controllers\Api\V1\Backoffice\TransactionController;
+use App\Http\Controllers\Api\VipaymentCallbackController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('webhooks')->group(function () {
     Route::post('/starsender', [StarSenderWebhookController::class, 'handle']);
     Route::post('/baileys', [BaileysWebhookController::class, 'handle']);
     Route::post('/tripay', [TripayCallbackController::class, 'handle']);
-    Route::post('/tokovoucher', [TokovoucherCallbackController::class, 'handle']);
+    Route::post('/vipayment', [VipaymentCallbackController::class, 'handle']);
     Route::post('/qris-mutation', [QrisMutationWebhookController::class, 'handle']);
 });
 
@@ -58,12 +58,21 @@ Route::prefix('v1/backoffice')->name('api.v1.backoffice.')->group(function () {
         Route::get('/products', [ProductController::class, 'index'])
             ->middleware('permission:products.view')
             ->name('products.index');
+        Route::get('/products/vipayment', [ProductController::class, 'vipaymentManager'])
+            ->middleware('permission:products.view')
+            ->name('products.vipayment');
+        Route::get('/products/vipayment/items', [ProductController::class, 'vipaymentItems'])
+            ->middleware('permission:products.view')
+            ->name('products.vipayment.items');
 
         Route::middleware('permission:products.manage')->group(function () {
             Route::post('/products', [ProductController::class, 'store'])->name('products.store');
             Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
             Route::post('/products/bulk-action', [ProductController::class, 'bulkAction'])->name('products.bulk-action');
-            Route::post('/products/sync-tokovoucher', [ProductController::class, 'syncTokovoucher'])->name('products.sync-tokovoucher');
+            Route::post('/products/vipayment/fetch', [ProductController::class, 'fetchVipaymentCatalog'])->name('products.vipayment.fetch');
+            Route::post('/products/vipayment/preview', [ProductController::class, 'previewVipaymentSync'])->name('products.vipayment.preview');
+            Route::post('/products/vipayment/execute', [ProductController::class, 'executeVipaymentSync'])->name('products.vipayment.execute');
+            Route::post('/products/sync-vipayment', [ProductController::class, 'syncVipayment'])->name('products.sync-vipayment');
             Route::post('/products/auto-curate', [ProductController::class, 'autoCurate'])->name('products.auto-curate');
         });
 

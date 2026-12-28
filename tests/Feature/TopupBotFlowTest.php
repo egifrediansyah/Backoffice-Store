@@ -34,12 +34,14 @@ class TopupBotFlowTest extends TestCase
         config()->set('services.tripay.private_key', 'test-tripay-private');
         config()->set('services.tripay.merchant_code', 'T12345');
 
-        config()->set('services.tokovoucher.base_url', 'https://api.tokovoucher.net');
-        config()->set('services.tokovoucher.member_code', 'M-TEST-001');
-        config()->set('services.tokovoucher.secret', 'test-tv-secret');
-        config()->set('services.tokovoucher.check_nickname', true);
-        config()->set('services.tokovoucher.check_nickname_code', 'CEKML');
-        config()->set('services.tokovoucher.check_region', false);
+        config()->set('services.vipayment.base_url', 'https://vip-reseller.co.id/api');
+        config()->set('services.vipayment.api_id', 'VIP-TEST-001');
+        config()->set('services.vipayment.api_key', 'test-vip-key');
+        config()->set('services.vipayment.price_tier', 'basic');
+        config()->set('services.vipayment.webhook_allowed_ips', []);
+        config()->set('services.vipayment.check_nickname', true);
+        config()->set('services.vipayment.use_region_api', false);
+        config()->set('services.vipayment.check_region', false);
         config()->set('services.gemini.enabled', false);
 
         Product::query()->create([
@@ -54,7 +56,7 @@ class TopupBotFlowTest extends TestCase
         ]);
     }
 
-    public function test_guided_whatsapp_order_to_tokovoucher_completion_flow(): void
+    public function test_guided_whatsapp_order_to_vipayment_completion_flow(): void
     {
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true, 'data' => ['id' => 'msg-out-1']], 200),
@@ -68,22 +70,36 @@ class TopupBotFlowTest extends TestCase
                     'total_fee' => 500,
                 ],
             ], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => function ($request) {
-                if (($request['produk'] ?? '') === 'CEKML') {
+            'https://vip-reseller.co.id/api/game-feature' => function ($request) {
+                $type = $request['type'] ?? '';
+                if ($type === 'get-nickname') {
                     return Http::response([
-                        'status' => 'sukses',
-                        'sn' => 'ProPlayerML. RefId : 998877',
-                        'trx_id' => 'TV-CHK-1',
-                        'price' => 5,
+                        'result' => true,
+                        'data' => 'ProPlayerML',
+                        'message' => 'Success.',
+                    ], 200);
+                }
+
+                if ($type === 'service-stock') {
+                    return Http::response([
+                        'result' => true,
+                        'data' => ['code' => 'MLBB-WDP', 'status' => 'available'],
                     ], 200);
                 }
 
                 return Http::response([
-                    'status' => 'pending',
-                    'trx_id' => 'TV-888111',
-                    'price' => 25500,
-                    'sn' => '',
-                    'message' => 'PENDING',
+                    'result' => true,
+                    'data' => [
+                        'trxid' => 'VP-888111',
+                        'data' => '12345678',
+                        'zone' => '2021',
+                        'service' => 'Weekly Diamond Pass',
+                        'status' => 'waiting',
+                        'note' => '',
+                        'balance' => 100000,
+                        'price' => 25500,
+                    ],
+                    'message' => 'Pesanan berhasil, pesanan akan diproses.',
                 ], 200);
             },
         ]);
@@ -152,7 +168,7 @@ class TopupBotFlowTest extends TestCase
             'HTTP_X_CALLBACK_SIGNATURE' => 'wrong-signature',
         ], $tripayPayload)->assertStatus(403);
 
-        // 6. Valid Tripay callback triggers TokoVoucher order once
+        // 6. Valid Tripay callback triggers VIPayment order once
         $validSig = hash_hmac('sha256', $tripayPayload, 'test-tripay-private');
         $this->call('POST', '/api/webhooks/tripay', [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -163,27 +179,29 @@ class TopupBotFlowTest extends TestCase
         $trx->refresh();
         $this->assertSame('PAID', $trx->payment_status);
         $this->assertSame('PROCESSING', $trx->order_status);
-        $this->assertSame('TV-888111', $trx->supplier_trx_id);
+        $this->assertSame('VP-888111', $trx->supplier_trx_id);
         $this->assertSame(1500, $trx->net_profit); // 27500 - 25500 - 500
 
-        // 7. Invalid TokoVoucher callback signature returns 403
-        $this->withHeaders(['X-TokoVoucher-Authorization' => 'wrong-signature'])
-            ->postJson('/api/webhooks/tokovoucher', [
-                'ref_id' => $trx->invoice_no,
-                'trx_id' => 'TV-888111',
-                'status' => 'sukses',
-                'sn' => 'SN-MLBB-777',
+        // 7. Invalid VIPayment callback signature returns 403
+        $this->withHeaders(['X-Client-Signature' => 'wrong-signature'])
+            ->postJson('/api/webhooks/vipayment', [
+                'data' => [
+                    'trxid' => 'VP-888111',
+                    'status' => 'success',
+                    'note' => 'SN-MLBB-777',
+                ],
             ])->assertStatus(403);
 
-        // 8. Valid TokoVoucher callback marks order SUCCESS
-        $tvSign = md5('M-TEST-001:test-tv-secret:'.$trx->invoice_no);
-        $this->withHeaders(['X-TokoVoucher-Authorization' => $tvSign])
-            ->postJson('/api/webhooks/tokovoucher', [
-                'ref_id' => $trx->invoice_no,
-                'trx_id' => 'TV-888111',
-                'status' => 'sukses',
-                'sn' => 'SN-MLBB-777',
-                'price' => 25500,
+        // 8. Valid VIPayment callback marks order SUCCESS
+        $vipSign = md5('VIP-TEST-001'.'test-vip-key');
+        $this->withHeaders(['X-Client-Signature' => $vipSign])
+            ->postJson('/api/webhooks/vipayment', [
+                'data' => [
+                    'trxid' => 'VP-888111',
+                    'status' => 'success',
+                    'note' => 'SN-MLBB-777',
+                    'price' => 25500,
+                ],
             ])->assertOk();
 
         $trx->refresh();
@@ -521,23 +539,22 @@ class TopupBotFlowTest extends TestCase
         });
     }
 
-    public function test_cekid_command_checks_nickname_via_tokovoucher_cekml(): void
+    public function test_cekid_command_checks_nickname_via_vipayment_get_nickname(): void
     {
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => function ($request) {
-                if (($request['tujuan'] ?? '') === '99999999') {
+            'https://vip-reseller.co.id/api/game-feature' => function ($request) {
+                if (($request['target'] ?? '') === '99999999') {
                     return Http::response([
-                        'status' => 'gagal',
-                        'sn' => 'Akun tidak ditemukan',
+                        'result' => false,
+                        'message' => 'Akun tidak ditemukan',
                     ], 200);
                 }
 
                 return Http::response([
-                    'status' => 'sukses',
-                    'sn' => 'Itacimo',
-                    'trx_id' => 'TV-CHK-2',
-                    'price' => 5,
+                    'result' => true,
+                    'data' => 'Itacimo',
+                    'message' => 'Success.',
                 ], 200);
             },
         ]);
@@ -608,11 +625,10 @@ class TopupBotFlowTest extends TestCase
     {
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => Http::response([
-                'status' => 'sukses',
-                'sn' => 'SultanML',
-                'trx_id' => 'TV-CHK-NLP',
-                'price' => 5,
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => 'SultanML',
+                'message' => 'Success.',
             ], 200),
         ]);
 
@@ -759,11 +775,10 @@ class TopupBotFlowTest extends TestCase
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => Http::response([
-                'status' => 'sukses',
-                'sn' => 'AiCheckedNick',
-                'trx_id' => 'TV-CHK-AI',
-                'price' => 5,
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => 'AiCheckedNick',
+                'message' => 'Success.',
             ], 200),
             'https://generativelanguage.googleapis.com/v1beta/models/*' => function ($request) {
                 $userText = (string) data_get($request->data(), 'contents.0.parts.0.text', '');
@@ -885,21 +900,30 @@ class TopupBotFlowTest extends TestCase
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true, 'data' => ['id' => 'ss-manual-1']], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => function ($request) {
-                if (($request['produk'] ?? '') === 'CEKML') {
+            'https://vip-reseller.co.id/api/game-feature' => function ($request) {
+                if (($request['type'] ?? '') === 'get-nickname') {
                     return Http::response([
-                        'status' => 'sukses',
-                        'sn' => 'ManualBuyer',
-                        'trx_id' => 'TV-CHK-M1',
-                        'price' => 5,
+                        'result' => true,
+                        'data' => 'ManualBuyer',
+                        'message' => 'Success.',
+                    ], 200);
+                }
+
+                if (($request['type'] ?? '') === 'service-stock') {
+                    return Http::response([
+                        'result' => true,
+                        'data' => ['code' => 'MLBB-WDP', 'status' => 'available'],
                     ], 200);
                 }
 
                 return Http::response([
-                    'status' => 'pending',
-                    'trx_id' => 'TV-MANUAL-1',
-                    'price' => 25500,
-                    'sn' => '',
+                    'result' => true,
+                    'data' => [
+                        'trxid' => 'VP-MANUAL-1',
+                        'status' => 'waiting',
+                        'note' => '',
+                        'price' => 25500,
+                    ],
                 ], 200);
             },
         ]);
@@ -947,7 +971,7 @@ class TopupBotFlowTest extends TestCase
         $claimReply = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
         $this->assertStringContainsString($trx->invoice_no, $claimReply);
 
-        // Admin confirms payment from backoffice -> triggers TokoVoucher order
+        // Admin confirms payment from backoffice -> triggers VIPayment order
         $admin = User::factory()->create();
         $this->actingAs($admin)
             ->post("/admin/transactions/{$trx->id}/confirm-payment")
@@ -957,14 +981,14 @@ class TopupBotFlowTest extends TestCase
         $trx->refresh();
         $this->assertSame(Transaction::PAY_PAID, $trx->payment_status);
         $this->assertSame(Transaction::ORDER_PROCESSING, $trx->order_status);
-        $this->assertSame('TV-MANUAL-1', $trx->supplier_trx_id);
+        $this->assertSame('VP-MANUAL-1', $trx->supplier_trx_id);
         $this->assertSame(2000, $trx->net_profit);
     }
 
     public function test_bot_requires_id_check_before_menu_and_falls_back_to_global_pricelist_for_india(): void
     {
-        config()->set('services.tokovoucher.check_region', true);
-        config()->set('services.tokovoucher.region_checker_url', 'https://api.isan.eu.org/nickname/ml');
+        config()->set('services.vipayment.check_region', true);
+        config()->set('services.vipayment.region_checker_url', 'https://api.isan.eu.org/nickname/ml');
 
         Product::query()->create([
             'code' => 'MLBBGLOWDP',
@@ -1092,11 +1116,10 @@ class TopupBotFlowTest extends TestCase
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true, 'data' => ['id' => 'ss-enh-1']], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => Http::response([
-                'status' => 'sukses',
-                'sn' => 'RepeatNick',
-                'trx_id' => 'TV-CHK-ENH',
-                'price' => 5,
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => 'RepeatNick',
+                'message' => 'Success.',
             ], 200),
         ]);
 
@@ -1206,21 +1229,30 @@ class TopupBotFlowTest extends TestCase
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true, 'data' => ['id' => 'ss-gp-1']], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => function ($request) {
-                if (($request['produk'] ?? '') === 'CEKML') {
+            'https://vip-reseller.co.id/api/game-feature' => function ($request) {
+                if (($request['type'] ?? '') === 'get-nickname') {
                     return Http::response([
-                        'status' => 'sukses',
-                        'sn' => 'GopayBuyer',
-                        'trx_id' => 'TV-CHK-GP',
-                        'price' => 5,
+                        'result' => true,
+                        'data' => 'GopayBuyer',
+                        'message' => 'Success.',
+                    ], 200);
+                }
+
+                if (($request['type'] ?? '') === 'service-stock') {
+                    return Http::response([
+                        'result' => true,
+                        'data' => ['code' => 'MLBB-WDP', 'status' => 'available'],
                     ], 200);
                 }
 
                 return Http::response([
-                    'status' => 'pending',
-                    'trx_id' => 'TV-GP-AUTO-1',
-                    'price' => 25500,
-                    'sn' => '',
+                    'result' => true,
+                    'data' => [
+                        'trxid' => 'VP-GP-AUTO-1',
+                        'status' => 'waiting',
+                        'note' => '',
+                        'price' => 25500,
+                    ],
                 ], 200);
             },
         ]);
@@ -1267,7 +1299,7 @@ class TopupBotFlowTest extends TestCase
 
         $this->assertSame(Transaction::PAY_UNPAID, $trx1->fresh()->payment_status);
 
-        // Valid GoPay Merchant notification matches trx1 and auto-approves + dispatches TokoVoucher
+        // Valid GoPay Merchant notification matches trx1 and auto-approves + dispatches VIPayment
         $formattedAmount = number_format($trx1->sell_price, 0, ',', '.');
         $this->withHeaders(['X-Webhook-Secret' => 'secret-gopay-mutasi'])
             ->postJson('/api/webhooks/qris-mutation', [
@@ -1284,7 +1316,7 @@ class TopupBotFlowTest extends TestCase
         $trx1->refresh();
         $this->assertSame(Transaction::PAY_PAID, $trx1->payment_status);
         $this->assertSame(Transaction::ORDER_PROCESSING, $trx1->order_status);
-        $this->assertSame('TV-GP-AUTO-1', $trx1->supplier_trx_id);
+        $this->assertSame('VP-GP-AUTO-1', $trx1->supplier_trx_id);
         $this->assertSame(2000 + $trx1->unique_code, $trx1->net_profit);
         $this->assertSame(Transaction::PAY_UNPAID, $trx2->fresh()->payment_status);
 
@@ -1396,28 +1428,38 @@ class TopupBotFlowTest extends TestCase
         $this->assertSame(Transaction::PAY_UNPAID, $trx->fresh()->payment_status);
     }
 
-    public function test_order_is_blocked_before_qris_when_product_is_gangguan_at_tokovoucher(): void
+    public function test_order_is_blocked_before_qris_when_product_is_gangguan_at_vipayment(): void
     {
-        config()->set('services.tokovoucher.signature_default', 'test-default-sig');
         config()->set('services.whatsapp.admin_phones', ['628990001112']);
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true, 'data' => ['id' => 'ss-gng-1']], 200),
-            'https://api.tokovoucher.net/member/produk/full*' => Http::response([
-                'status' => 1,
-                'data' => [
-                    'jenis' => [['id' => 229, 'nama' => 'Mobile Legends Weekly Pass ID', 'status' => 1]],
-                    'produk' => [
-                        ['kode_produk' => 'MLBB-WDP', 'nama' => 'Weekly Diamond Pass', 'price' => 25500, 'status' => 0, 'jenis_id' => 229],
+            'https://vip-reseller.co.id/api/game-feature' => function ($request) {
+                if (($request['type'] ?? '') === 'get-nickname') {
+                    return Http::response([
+                        'result' => true,
+                        'data' => 'LiveCheckerNick',
+                        'message' => 'Success.',
+                    ], 200);
+                }
+
+                if (($request['type'] ?? '') === 'service-stock') {
+                    return Http::response([
+                        'result' => true,
+                        'data' => [
+                            'code' => 'MLBB-WDP',
+                            'status' => 'empty',
+                        ],
+                    ], 200);
+                }
+
+                return Http::response([
+                    'result' => true,
+                    'data' => [
+                        ['code' => 'MLBB-WDP', 'game' => 'Mobile Legends A', 'name' => 'Weekly Diamond Pass', 'price' => ['basic' => 25500], 'status' => 'empty'],
                     ],
-                ],
-            ], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => Http::response([
-                'status' => 'sukses',
-                'sn' => 'LiveCheckerNick',
-                'trx_id' => 'TV-CHK-GNG',
-                'price' => 5,
-            ], 200),
+                ], 200);
+            },
         ]);
 
         $phone = '628555444333';
@@ -1446,11 +1488,11 @@ class TopupBotFlowTest extends TestCase
 
     public function test_id_check_is_cached_and_rate_limited_without_bot_text(): void
     {
-        config()->set('services.tokovoucher.check_region', true);
-        config()->set('services.tokovoucher.region_checker_url', 'https://api.isan.eu.org/nickname/ml');
+        config()->set('services.vipayment.check_region', true);
+        config()->set('services.vipayment.region_checker_url', 'https://api.isan.eu.org/nickname/ml');
         config()->set('services.whatsapp.id_check_max_attempts', 5);
         config()->set('services.whatsapp.id_check_decay_minutes', 15);
-        config()->set('services.tokovoucher.nickname_cache_minutes', 60);
+        config()->set('services.vipayment.nickname_cache_minutes', 60);
 
         $lookupHits = 0;
 
@@ -1533,13 +1575,13 @@ class TopupBotFlowTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/\bbot\b/i', $blockedReply);
         $this->assertSame(5, $lookupHits);
 
-        // Standalone cekid must not burn paid CEKML fallback if region checker is temporarily down
+        // Standalone cekid must not burn VIPayment fallback if region checker is temporarily down
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
             'https://api.isan.eu.org/nickname/ml*' => Http::response([], 500),
-            'https://api.tokovoucher.net/v1/transaksi*' => Http::response([
-                'status' => 'sukses',
-                'sn' => 'ShouldNotCall',
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => 'ShouldNotCall',
             ], 200),
         ]);
 
@@ -1549,7 +1591,7 @@ class TopupBotFlowTest extends TestCase
             'message' => 'cekid 77777777 2007',
         ])->assertOk();
 
-        Http::assertNotSent(fn ($request): bool => str_contains($request->url(), '/v1/transaksi'));
+        Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'vip-reseller.co.id'));
     }
 
     public function test_admin_transaction_tracking_shows_clear_diagnosis_and_detail_logs(): void
@@ -1593,10 +1635,10 @@ class TopupBotFlowTest extends TestCase
         ]);
 
         WebhookLog::query()->create([
-            'source' => 'tokovoucher',
-            'event' => 'callback',
-            'reference' => 'INV-20261207-DIAG01',
-            'payload' => ['status' => 'gagal', 'sn' => 'Saldo tidak cukup'],
+            'source' => 'vipayment',
+            'event' => 'error',
+            'reference' => 'VP-DIAG-99',
+            'payload' => ['data' => ['trxid' => 'VP-DIAG-99', 'status' => 'error', 'note' => 'Saldo tidak cukup']],
             'http_status' => 200,
             'notes' => 'Callback gagal INV-20261207-DIAG01',
         ]);
@@ -1615,13 +1657,13 @@ class TopupBotFlowTest extends TestCase
             ->assertOk()
             ->assertSee('Perlu Tindakan Segera')
             ->assertSee('INV-20261207-DIAG01')
-            ->assertSee('Saldo TokoVoucher Tidak Cukup')
+            ->assertSee('Saldo VIPayment Tidak Cukup')
             ->assertSee('1/2 sukses');
 
         $this->actingAs($admin)
             ->get("/admin/transactions/{$failedSaldoTrx->id}")
             ->assertOk()
-            ->assertSee('Saldo TokoVoucher Tidak Cukup')
+            ->assertSee('Saldo VIPayment Tidak Cukup')
             ->assertSee('Linimasa Transaksi')
             ->assertSee('Detail Eksekusi Per Unit')
             ->assertSee('SN-OK-1')
@@ -1651,10 +1693,14 @@ class TopupBotFlowTest extends TestCase
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => Http::response([
-                'status' => 'sukses',
-                'trx_id' => 'TV-REC-1',
-                'sn' => '59DM-OK',
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => [
+                    'trxid' => 'VP-REC-1',
+                    'status' => 'success',
+                    'note' => '59DM-OK',
+                    'price' => 17500,
+                ],
             ], 200),
         ]);
 
@@ -1777,10 +1823,14 @@ class TopupBotFlowTest extends TestCase
                     'status' => 'PAID',
                 ],
             ], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => Http::response([
-                'status' => 'sukses',
-                'trx_id' => 'TV-TRIPAY-1',
-                'sn' => '59DM-TRIPAY-OK',
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => [
+                    'trxid' => 'VP-TRIPAY-1',
+                    'status' => 'success',
+                    'note' => '59DM-TRIPAY-OK',
+                    'price' => 17500,
+                ],
             ], 200),
         ]);
 
@@ -1991,9 +2041,9 @@ class TopupBotFlowTest extends TestCase
         $this->assertStringContainsString('60 UC', $pubgOnlyReply);
     }
 
-    public function test_pubg_mobile_single_player_id_full_order_and_tokovoucher_dispatch(): void
+    public function test_pubg_mobile_single_player_id_full_order_and_vipayment_dispatch(): void
     {
-        $tokoCalls = [];
+        $vipCalls = [];
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
@@ -2007,15 +2057,25 @@ class TopupBotFlowTest extends TestCase
                     'total_fee' => 300,
                 ],
             ], 200),
-            'https://api.tokovoucher.net/v1/transaksi*' => function ($request) use (&$tokoCalls) {
-                $tokoCalls[] = $request->data();
+            'https://vip-reseller.co.id/api/game-feature' => function ($request) use (&$vipCalls) {
+                if (($request['type'] ?? '') === 'service-stock') {
+                    return Http::response([
+                        'result' => true,
+                        'data' => ['code' => 'PMI60', 'status' => 'available'],
+                    ], 200);
+                }
+
+                $vipCalls[] = $request->data();
 
                 return Http::response([
-                    'status' => 'pending',
-                    'trx_id' => 'TV-PUBG-1',
-                    'price' => 17120,
-                    'sn' => '',
-                    'message' => 'PENDING',
+                    'result' => true,
+                    'data' => [
+                        'trxid' => 'VP-PUBG-1',
+                        'status' => 'waiting',
+                        'note' => '',
+                        'price' => 17120,
+                    ],
+                    'message' => 'Pesanan berhasil, pesanan akan diproses.',
                 ], 200);
             },
         ]);
@@ -2096,7 +2156,7 @@ class TopupBotFlowTest extends TestCase
         $this->assertSame('', $trx->server_id);
         $this->assertSame('UNPAID', $trx->payment_status);
 
-        // 5. Tripay callback dispatches TokoVoucher without CEKML or empty server_id param
+        // 5. Tripay callback dispatches VIPayment without get-nickname or empty data_zone param
         $tripayPayload = json_encode([
             'merchant_ref' => $trx->invoice_no,
             'reference' => 'DEV-PUBG-777',
@@ -2111,10 +2171,11 @@ class TopupBotFlowTest extends TestCase
             'HTTP_X_CALLBACK_SIGNATURE' => $validSig,
         ], $tripayPayload)->assertOk();
 
-        $this->assertCount(1, $tokoCalls);
-        $this->assertSame('PMI60', $tokoCalls[0]['produk']);
-        $this->assertSame('5123456789', $tokoCalls[0]['tujuan']);
-        $this->assertArrayNotHasKey('server_id', $tokoCalls[0]);
+        $this->assertCount(1, $vipCalls);
+        $this->assertSame('order', $vipCalls[0]['type']);
+        $this->assertSame('PMI60', $vipCalls[0]['service']);
+        $this->assertSame('5123456789', $vipCalls[0]['data_no']);
+        $this->assertArrayNotHasKey('data_zone', $vipCalls[0]);
     }
 
     public function test_arbitrary_new_game_and_token_search_work_without_code_changes(): void

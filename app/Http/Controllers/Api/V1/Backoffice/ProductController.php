@@ -6,14 +6,17 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\V1\ProductResource;
 use App\Models\ActivityLog;
 use App\Models\Product;
-use App\Services\TokovoucherProductSyncService;
+use App\Services\VipaymentCatalogManagerService;
+use App\Services\VipaymentProductSyncService;
+use App\Services\VipaymentService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class ProductController extends Controller
 {
-    public function index(Request $request, TokovoucherProductSyncService $syncService): JsonResponse
+    public function index(Request $request, VipaymentProductSyncService $syncService): JsonResponse
     {
         $perPage = min(50, max(10, (int) $request->input('per_page', 30)));
 
@@ -75,6 +78,7 @@ class ProductController extends Controller
             'sell_price' => ['nullable', 'integer', 'min:0'],
             'sort_order' => ['nullable', 'integer'],
             'show_in_bot' => ['nullable', 'boolean'],
+            'show_in_web' => ['nullable', 'boolean'],
         ]);
 
         $operatorName = trim((string) ($data['operator_name'] ?? '')) ?: 'Mobile Legends';
@@ -86,15 +90,18 @@ class ProductController extends Controller
             'provider_code' => $data['provider_code'],
             'operator_name' => $operatorName,
             'name' => $data['name'],
+            'has_custom_name' => false,
             'category' => $data['category'],
             'region' => strtoupper(trim((string) ($data['region'] ?? 'ID'))),
             'cost_price' => $data['cost_price'],
             'sell_price' => $sellPrice,
+            'has_manual_price' => isset($data['sell_price']),
             'sort_order' => $data['sort_order'] ?? 0,
             'is_active' => true,
             'disabled_by_admin' => false,
             'supplier_active' => true,
             'show_in_bot' => $request->has('show_in_bot') ? $request->boolean('show_in_bot') : $isMlbb,
+            'show_in_web' => $request->has('show_in_web') ? $request->boolean('show_in_web') : true,
         ]);
 
         ActivityLog::record(
@@ -119,17 +126,25 @@ class ProductController extends Controller
             'sell_price' => ['sometimes', 'integer', 'min:0'],
             'is_active' => ['sometimes', 'boolean'],
             'show_in_bot' => ['sometimes', 'boolean'],
+            'show_in_web' => ['sometimes', 'boolean'],
         ]);
 
         $isActive = array_key_exists('is_active', $data) ? (bool) $data['is_active'] : (bool) $product->is_active;
 
+        $nameChanged = isset($data['name']) && trim($data['name']) !== trim((string) $product->name);
+        $priceChanged = isset($data['sell_price']) && (int) $data['sell_price'] !== (int) $product->sell_price;
+
         $product->update([
             'provider_code' => $data['provider_code'] ?? $product->provider_code,
             'name' => $data['name'] ?? $product->name,
+            'has_custom_name' => $nameChanged ? true : (bool) $product->has_custom_name,
             'sell_price' => $data['sell_price'] ?? $product->sell_price,
+            'has_manual_price' => $priceChanged ? true : (bool) $product->has_manual_price,
+            ...($priceChanged ? ['markup_percent' => null, 'markup_rounding' => null] : []),
             'is_active' => $isActive,
             'disabled_by_admin' => ! $isActive,
             'show_in_bot' => array_key_exists('show_in_bot', $data) ? (bool) $data['show_in_bot'] : (bool) $product->show_in_bot,
+            'show_in_web' => array_key_exists('show_in_web', $data) ? (bool) $data['show_in_web'] : (bool) ($product->show_in_web ?? true),
         ]);
 
         ActivityLog::record(
@@ -176,7 +191,12 @@ class ProductController extends Controller
             'show_in_bot' => Product::query()->whereIn('id', $ids)->update(['show_in_bot' => true]),
             'hide_from_bot' => Product::query()->whereIn('id', $ids)->update(['show_in_bot' => false]),
             'reprice_tiered' => Product::query()->whereIn('id', $ids)->each(function (Product $product): void {
-                $product->update(['sell_price' => Product::calculateSellingPrice((int) $product->cost_price)]);
+                $product->update([
+                    'sell_price' => Product::calculateSellingPrice((int) $product->cost_price),
+                    'has_manual_price' => false,
+                    'markup_percent' => null,
+                    'markup_rounding' => null,
+                ]);
             }),
         };
 
@@ -195,23 +215,25 @@ class ProductController extends Controller
         ]);
     }
 
-    public function syncTokovoucher(Request $request, TokovoucherProductSyncService $syncService): JsonResponse
+    public function syncVipayment(Request $request, VipaymentProductSyncService $syncService): JsonResponse
     {
         @set_time_limit(120);
 
         $data = $request->validate([
             'scope' => ['required', 'in:best_seller,multi_region,popular,all_id,existing_only,operator,all_catalog'],
             'operator_id' => ['nullable', 'integer', 'min:1'],
+            'operator_name' => ['nullable', 'string', 'max:120'],
             'margin_mode' => ['nullable', 'in:tiered,flat'],
             'margin' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'overwrite_sell_price' => ['nullable', 'boolean'],
             'only_popular' => ['nullable', 'boolean'],
+            'deactivate_unmatched' => ['nullable', 'boolean'],
         ]);
 
-        if ($data['scope'] === TokovoucherProductSyncService::SCOPE_OPERATOR && empty($data['operator_id'])) {
+        if ($data['scope'] === VipaymentProductSyncService::SCOPE_OPERATOR && empty($data['operator_id']) && empty($data['operator_name'])) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Pilih game/brand TokoVoucher terlebih dahulu.',
+                'message' => 'Pilih game/brand VIPayment terlebih dahulu.',
             ], 422);
         }
 
@@ -224,12 +246,14 @@ class ProductController extends Controller
             overwriteSellPrice: $request->boolean('overwrite_sell_price'),
             operatorId: isset($data['operator_id']) ? (int) $data['operator_id'] : null,
             onlyActivatePopular: $request->boolean('only_popular'),
+            operatorNameFilter: $data['operator_name'] ?? null,
+            deactivateUnmatched: $request->boolean('deactivate_unmatched'),
         );
 
         return response()->json($result, ($result['ok'] ?? false) ? 200 : 422);
     }
 
-    public function autoCurate(Request $request, TokovoucherProductSyncService $syncService): JsonResponse
+    public function autoCurate(Request $request, VipaymentProductSyncService $syncService): JsonResponse
     {
         $operator = trim((string) $request->input('operator', '')) ?: null;
         $result = $syncService->autoCurateExistingProducts($operator);
@@ -241,6 +265,112 @@ class ProductController extends Controller
         );
 
         return response()->json($result);
+    }
+
+    public function vipaymentManager(
+        VipaymentService $vipayment,
+        VipaymentCatalogManagerService $manager,
+    ): JsonResponse {
+        return response()->json([
+            'ok' => true,
+            'balance' => $vipayment->getCachedBalance(),
+            'catalog' => $manager->buildViewPayload(),
+        ]);
+    }
+
+    public function vipaymentItems(Request $request, VipaymentCatalogManagerService $manager): JsonResponse
+    {
+        return response()->json($manager->queryItems($request->all()));
+    }
+
+    public function fetchVipaymentCatalog(
+        Request $request,
+        VipaymentCatalogManagerService $manager,
+        VipaymentService $vipayment,
+    ): JsonResponse {
+        $fetchType = $request->string('fetch_type')->toString();
+        if (! in_array($fetchType, ['all', 'game', 'prepaid'], true)) {
+            $fetchType = 'all';
+        }
+
+        $result = $manager->fetchCatalog($fetchType);
+
+        if (! $result['ok']) {
+            return response()->json([
+                'ok' => false,
+                'message' => $result['message'],
+            ], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => $result['message'],
+            'balance' => $vipayment->getCachedBalance(true),
+            'catalog' => $manager->buildViewPayload($result['snapshot'] ?? null),
+        ]);
+    }
+
+    public function previewVipaymentSync(Request $request, VipaymentCatalogManagerService $manager): JsonResponse
+    {
+        $options = $this->validateManagerActionRequest($request);
+        $result = $manager->previewAction($options);
+
+        return response()->json($result, ($result['ok'] ?? false) ? 200 : 422);
+    }
+
+    public function executeVipaymentSync(
+        Request $request,
+        VipaymentCatalogManagerService $manager,
+        VipaymentService $vipayment,
+    ): JsonResponse {
+        $options = $this->validateManagerActionRequest($request);
+        $result = $manager->executeAction($options);
+
+        if (! ($result['ok'] ?? false)) {
+            return response()->json($result, 422);
+        }
+
+        return response()->json([
+            ...$result,
+            'balance' => $vipayment->getCachedBalance(),
+            'catalog' => $manager->buildViewPayload(),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validateManagerActionRequest(Request $request): array
+    {
+        return $request->validate([
+            'mode' => ['required', Rule::in([
+                VipaymentCatalogManagerService::MODE_IMPORT_SELECTED,
+                VipaymentCatalogManagerService::MODE_UPDATE_COST,
+                VipaymentCatalogManagerService::MODE_UPDATE_SELL_PRICE,
+                VipaymentCatalogManagerService::MODE_UPDATE_AVAILABILITY,
+                VipaymentCatalogManagerService::MODE_SYNC_BRAND,
+                VipaymentCatalogManagerService::MODE_SYNC_ALL_EXISTING,
+            ])],
+            'selected_keys' => ['nullable', 'array'],
+            'selected_keys.*' => ['string', 'max:120'],
+            'brand' => ['nullable', 'string', 'max:120'],
+            'only_popular' => ['nullable', 'boolean'],
+            'include_new' => ['nullable', 'boolean'],
+            'include_updates' => ['nullable', 'boolean'],
+            'update_sell_price' => ['nullable', 'boolean'],
+            'overwrite_manual_price' => ['nullable', 'boolean'],
+            'publication' => ['nullable', Rule::in([
+                VipaymentCatalogManagerService::PUB_WEB_ONLY,
+                VipaymentCatalogManagerService::PUB_BOT_ONLY,
+                VipaymentCatalogManagerService::PUB_WEB_AND_BOT,
+                VipaymentCatalogManagerService::PUB_DRAFT,
+            ])],
+            'margin_mode' => ['nullable', Rule::in(['tiered', 'flat', 'percent', 'manual'])],
+            'margin_value' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
+            'rounding_mode' => ['nullable', Rule::in(['none', 'ceil_100', 'ceil_500', 'ceil_1000'])],
+            'manual_prices' => ['nullable', 'array'],
+            'manual_prices.*' => ['nullable', 'integer', 'min:0'],
+        ]);
     }
 
     private function filteredQuery(Request $request): Builder

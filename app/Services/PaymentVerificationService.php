@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Jobs\ProcessTokovoucherOrderJob;
+use App\Jobs\ProcessVipaymentOrderJob;
 use App\Jobs\SendWhatsappJob;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
@@ -322,7 +322,7 @@ class PaymentVerificationService
             ."Sedang memproses pengiriman *{$paid->product_name}* ke akun {$accountLabel}..."
         );
 
-        ProcessTokovoucherOrderJob::dispatch($paid->id);
+        ProcessVipaymentOrderJob::dispatch($paid->id);
 
         $this->adminAlert->notify(
             "✅ *AUTO-APPROVE SAAT KLAIM BAYAR*\n"

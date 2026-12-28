@@ -12,7 +12,7 @@
         <div class="flex items-center gap-2">
             @if(!empty($balanceInfo['ok']))
                 <div class="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-sm">
-                    <span class="text-slate-500">Saldo TokoVoucher:</span>
+                    <span class="text-slate-500">Saldo VIPayment:</span>
                     <span class="font-bold text-emerald-700">Rp {{ number_format($balanceInfo['balance'], 0, ',', '.') }}</span>
                 </div>
             @endif

@@ -48,6 +48,7 @@ class Transaction extends Model
         'payment_expired_at',
         'paid_at',
         'supplier_trx_id',
+        'supplier_provider',
         'supplier_ref_id',
         'unit_results',
         'serial_number',
@@ -236,7 +237,7 @@ class Transaction extends Model
                 'title' => 'Topup Berhasil Terkirim',
                 'detail' => $this->serial_number
                     ? 'Transaksi selesai dengan SN/Ref dari supplier.'
-                    : 'Pesanan selesai diproses oleh TokoVoucher.',
+                    : 'Pesanan selesai diproses oleh VIPayment.',
                 'recommendation' => null,
                 'raw_reason' => $rawForDisplay,
                 'stage' => 3,
@@ -247,8 +248,8 @@ class Transaction extends Model
             return [
                 'level' => 'info',
                 'title' => 'Menunggu Antrean Kirim ke Supplier',
-                'detail' => 'Pembayaran diterima; order sedang menunggu worker antrean dikirim ke TokoVoucher.',
-                'recommendation' => 'Jika tetap PENDING > 1 menit, klik Retry TokoVoucher.',
+                'detail' => 'Pembayaran diterima; order sedang menunggu worker antrean dikirim ke VIPayment.',
+                'recommendation' => 'Jika tetap PENDING > 1 menit, klik Retry VIPayment.',
                 'raw_reason' => $rawForDisplay,
                 'stage' => 2,
             ];
@@ -261,10 +262,10 @@ class Transaction extends Model
                 'level' => $elapsedMinutes >= 5 ? 'warning' : 'info',
                 'title' => $elapsedMinutes >= 5
                     ? "Menunggu Balasan Supplier ({$elapsedMinutes} mnt)"
-                    : 'Sedang Diproses TokoVoucher',
-                'detail' => 'Order sudah dikirim ke TokoVoucher dan sedang menunggu hasil final (Sukses / Gagal).',
+                    : 'Sedang Diproses VIPayment',
+                'detail' => 'Order sudah dikirim ke VIPayment dan sedang menunggu hasil final (Sukses / Gagal).',
                 'recommendation' => $elapsedMinutes >= 5
-                    ? 'Klik Cek Status TokoVoucher untuk menarik status terbaru.'
+                    ? 'Klik Cek Status VIPayment untuk menarik status terbaru.'
                     : 'Status dipantau otomatis tiap 1 menit.',
                 'raw_reason' => $rawForDisplay,
                 'stage' => 2,
@@ -309,19 +310,19 @@ class Transaction extends Model
         if (str_contains($reasonLower, 'saldo') || str_contains($reasonLower, 'balance') || str_contains($reasonLower, 'deposit') || str_contains($reasonLower, 'insufficient')) {
             return [
                 'level' => 'danger',
-                'title' => 'Saldo TokoVoucher Tidak Cukup',
-                'detail' => 'Order ditolak karena saldo deposit di akun TokoVoucher tidak mencukupi.',
-                'recommendation' => 'Isi saldo di menu Saldo TokoVoucher lalu klik Retry TokoVoucher.',
+                'title' => 'Saldo VIPayment Tidak Cukup',
+                'detail' => 'Order ditolak karena saldo di akun VIPayment tidak mencukupi.',
+                'recommendation' => 'Isi saldo di menu Saldo VIPayment lalu klik Retry VIPayment.',
                 'raw_reason' => $rawForDisplay,
                 'stage' => 2,
             ];
         }
 
-        if (str_contains($reasonLower, 'gangguan') || str_contains($reasonLower, 'maintenance') || str_contains($reasonLower, 'close') || str_contains($reasonLower, 'nonaktif') || str_contains($reasonLower, 'tutup')) {
+        if (str_contains($reasonLower, 'gangguan') || str_contains($reasonLower, 'maintenance') || str_contains($reasonLower, 'close') || str_contains($reasonLower, 'nonaktif') || str_contains($reasonLower, 'tutup') || str_contains($reasonLower, 'empty')) {
             return [
                 'level' => 'danger',
                 'title' => 'Produk Gangguan / Tutup di Supplier',
-                'detail' => 'Item di TokoVoucher sedang mengalami gangguan atau dinonaktifkan sementara.',
+                'detail' => 'Item di VIPayment sedang mengalami gangguan atau stok kosong sementara.',
                 'recommendation' => 'Alihkan ke produk alternatif yang aktif atau proses Refund ke pembeli.',
                 'raw_reason' => $rawForDisplay,
                 'stage' => 2,
@@ -342,7 +343,7 @@ class Transaction extends Model
         return [
             'level' => 'danger',
             'title' => 'Topup Gagal di Supplier',
-            'detail' => $rawReason !== '' ? $rawReason : 'TokoVoucher mengembalikan status gagal tanpa keterangan rinci.',
+            'detail' => $rawReason !== '' ? $rawReason : 'VIPayment mengembalikan status gagal tanpa keterangan rinci.',
             'recommendation' => 'Buka Detail & Log untuk memeriksa respons supplier, coba Retry, atau proses Refund.',
             'raw_reason' => $rawForDisplay,
             'stage' => 2,

@@ -3,14 +3,14 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Jobs\ProcessTokovoucherOrderJob;
+use App\Jobs\ProcessVipaymentOrderJob;
 use App\Jobs\SendWhatsappJob;
 use App\Models\ActivityLog;
 use App\Models\ChatLog;
 use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
-use App\Services\TokovoucherStatusSyncService;
+use App\Services\VipaymentStatusSyncService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -164,7 +164,7 @@ class TransactionController extends Controller
             "💳 Pembayaran *{$confirmed->invoice_no}* diterima!\nSedang memproses pengiriman *{$confirmed->product_name}* ke akun {$accountLabel}..."
         );
 
-        ProcessTokovoucherOrderJob::dispatch($confirmed->id);
+        ProcessVipaymentOrderJob::dispatch($confirmed->id);
 
         ActivityLog::record(
             'transaction.confirm_payment',
@@ -174,13 +174,13 @@ class TransactionController extends Controller
             ['amount' => $confirmed->sell_price, 'phone' => $confirmed->customer_phone],
         );
 
-        return back()->with('success', "Pembayaran {$confirmed->invoice_no} dikonfirmasi & order dikirim ke TokoVoucher.");
+        return back()->with('success', "Pembayaran {$confirmed->invoice_no} dikonfirmasi & order dikirim ke VIPayment.");
     }
 
     public function retry(Transaction $transaction): RedirectResponse
     {
         if ($transaction->payment_status !== Transaction::PAY_PAID) {
-            return back()->with('error', 'Hanya transaksi yang sudah PAID yang bisa di-retry ke TokoVoucher.');
+            return back()->with('error', 'Hanya transaksi yang sudah PAID yang bisa di-retry ke VIPayment.');
         }
 
         if ($transaction->order_status === Transaction::ORDER_SUCCESS) {
@@ -195,19 +195,19 @@ class TransactionController extends Controller
             ]);
         }
 
-        ProcessTokovoucherOrderJob::dispatch($transaction->id);
+        ProcessVipaymentOrderJob::dispatch($transaction->id);
 
         ActivityLog::record(
             'transaction.retry',
-            "Retry order {$transaction->invoice_no} ke TokoVoucher",
+            "Retry order {$transaction->invoice_no} ke VIPayment",
             'Transaction',
             $transaction->invoice_no,
         );
 
-        return back()->with('success', "Order {$transaction->invoice_no} dikirim ulang ke antrean TokoVoucher.");
+        return back()->with('success', "Order {$transaction->invoice_no} dikirim ulang ke antrean VIPayment.");
     }
 
-    public function switchAndRetry(Request $request, Transaction $transaction, TokovoucherStatusSyncService $statusSync): RedirectResponse
+    public function switchAndRetry(Request $request, Transaction $transaction, VipaymentStatusSyncService $statusSync): RedirectResponse
     {
         $data = $request->validate([
             'product_id' => ['required', 'integer', 'exists:products,id'],
@@ -274,7 +274,7 @@ class TransactionController extends Controller
         return back()->with('success', "Transaksi {$refunded->invoice_no} ditandai REFUNDED & notifikasi dikirim ke pembeli.");
     }
 
-    public function sendFailureOptions(Transaction $transaction, TokovoucherStatusSyncService $statusSync): RedirectResponse
+    public function sendFailureOptions(Transaction $transaction, VipaymentStatusSyncService $statusSync): RedirectResponse
     {
         if ($transaction->payment_status !== Transaction::PAY_PAID || $transaction->order_status !== Transaction::ORDER_FAILED) {
             return back()->with('error', 'Opsi gagal hanya tersedia untuk transaksi PAID yang berstatus FAILED.');
@@ -299,14 +299,14 @@ class TransactionController extends Controller
         return back()->with('success', "Notifikasi status {$transaction->invoice_no} dikirim ke WA {$transaction->customer_phone}.");
     }
 
-    public function checkStatus(Transaction $transaction, TokovoucherStatusSyncService $statusSync): RedirectResponse
+    public function checkStatus(Transaction $transaction, VipaymentStatusSyncService $statusSync): RedirectResponse
     {
         $result = $statusSync->syncTransaction($transaction);
 
         return back()->with($result['ok'] ? 'success' : 'error', $result['message']);
     }
 
-    public function syncProcessing(TokovoucherStatusSyncService $statusSync): RedirectResponse
+    public function syncProcessing(VipaymentStatusSyncService $statusSync): RedirectResponse
     {
         $summary = $statusSync->syncPendingTransactions();
 

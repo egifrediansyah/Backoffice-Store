@@ -17,8 +17,8 @@ class BotFlowService
     private const MAX_QUANTITY_PER_ORDER = 5;
 
     public function __construct(
-        private TokovoucherService $tokovoucher,
-        private TokovoucherStatusSyncService $statusSync,
+        private VipaymentService $vipayment,
+        private VipaymentStatusSyncService $statusSync,
         private TripayService $tripay,
         private ManualQrisService $manualQris,
         private BotIntentParser $intent,
@@ -2386,8 +2386,8 @@ class BotFlowService
         $userId = trim($userId);
         $zoneId = trim($zoneId);
 
-        if (! config('services.tokovoucher.check_nickname', true)) {
-            return $this->tokovoucher->checkNickname($userId, $zoneId, $allowPaidFallback);
+        if (! config('services.vipayment.check_nickname', true)) {
+            return $this->vipayment->checkNickname($userId, $zoneId, $allowPaidFallback);
         }
 
         $verified = $this->getVerifiedAccount($session);
@@ -2395,8 +2395,8 @@ class BotFlowService
             && $verified['game_id'] === $userId
             && $verified['server_id'] === $zoneId;
 
-        if ($isSameSessionAccount || $this->tokovoucher->hasCachedNickname($userId, $zoneId)) {
-            return $this->tokovoucher->checkNickname($userId, $zoneId, $allowPaidFallback);
+        if ($isSameSessionAccount || $this->vipayment->hasCachedNickname($userId, $zoneId)) {
+            return $this->vipayment->checkNickname($userId, $zoneId, $allowPaidFallback);
         }
 
         $key = 'id_check_limit:'.$session->phone;
@@ -2419,7 +2419,7 @@ class BotFlowService
 
         RateLimiter::hit($key, $decayMinutes * 60);
 
-        return $this->tokovoucher->checkNickname($userId, $zoneId, $allowPaidFallback);
+        return $this->vipayment->checkNickname($userId, $zoneId, $allowPaidFallback);
     }
 
     /**
@@ -2756,7 +2756,7 @@ class BotFlowService
 
     private function pauseIfUnavailableAtSupplier(BotSession $session, Product $product): bool
     {
-        if ($this->tokovoucher->isProductAvailableLive($product->provider_code) !== false) {
+        if ($this->vipayment->isProductAvailableLive($product->provider_code, $product->service_type ?: 'game') !== false) {
             return false;
         }
 
@@ -2778,7 +2778,7 @@ class BotFlowService
         $this->adminAlert->notify(
             "🔴 *PRODUK GANGGUAN SAAT ORDER*\n"
             ."Produk: {$product->code} - {$title}\n"
-            .'Status di TokoVoucher sedang gangguan (`status = 0`). Produk otomatis dinonaktifkan sebelum pembeli membuat QRIS.'
+            .'Status di VIPayment sedang kosong/gangguan (`empty`). Produk otomatis dinonaktifkan sebelum pembeli membuat QRIS.'
         );
 
         return true;

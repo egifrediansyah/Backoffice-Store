@@ -24,14 +24,14 @@
         <form method="POST" action="{{ route('admin.transactions.check-status', $trx) }}">
             @csrf
             <button class="w-full px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm">
-                🔄 Cek Status TokoVoucher
+                🔄 Cek Status VIPayment
             </button>
         </form>
     @endif
 
     @if($canAct && $needsAction)
         @php
-            $syncHelper = app(\App\Services\TokovoucherStatusSyncService::class);
+            $syncHelper = app(\App\Services\VipaymentStatusSyncService::class);
             $isFtFail = $syncHelper->isFirstTopUpTransaction($trx) && stripos((string) $trx->fail_reason, 'CROSS_BORDER') === false;
             $switchCandidates = $isFtFail ? ($regularDiamondProducts ?? collect()) : $globalProducts;
             $recommendedSwitchId = $isFtFail ? $syncHelper->findRegularDiamondEquivalent($trx)?->id : $syncHelper->findGlobalEquivalentProduct($trx)?->id;
@@ -42,7 +42,7 @@
                 {{ $isFtFail ? 'Tindakan: Pilih Pengganti / Refund' : 'Tindakan: Alihkan Global / Refund' }}
             </div>
             @if($switchCandidates->isNotEmpty())
-                <form method="POST" action="{{ route('admin.transactions.switch-retry', $trx) }}" class="space-y-1.5" onsubmit="return confirm('Alihkan pesanan ini ke produk terpilih dan langsung proses ulang ke TokoVoucher?')">
+                <form method="POST" action="{{ route('admin.transactions.switch-retry', $trx) }}" class="space-y-1.5" onsubmit="return confirm('Alihkan pesanan ini ke produk terpilih dan langsung proses ulang ke VIPayment?')">
                     @csrf
                     <select name="product_id" class="w-full border border-slate-300 rounded-lg px-2 py-1 text-[11px] bg-white">
                         @foreach($switchCandidates as $cand)
@@ -80,7 +80,7 @@
         @if($canAct && $trx->payment_status === 'PAID' && $trx->order_status !== 'SUCCESS')
             <form method="POST" action="{{ route('admin.transactions.retry', $trx) }}">
                 @csrf
-                <button class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium">Retry TokoVoucher</button>
+                <button class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium">Retry VIPayment</button>
             </form>
         @endif
 

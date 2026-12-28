@@ -195,7 +195,7 @@ class BotIntentParser
             }
         }
 
-        // 3. Generic substring/prefix match for any new game added later from TokoVoucher
+        // 3. Generic substring/prefix match for any new game added later from VIPayment
         if ($clean !== '' && mb_strlen($clean) >= 3 && ! in_array($clean, ['diamond', 'diamonds', 'membership', 'member', 'pass', 'first', 'first topup'], true)) {
             foreach ($activeGameNames as $gameName) {
                 $gLower = mb_strtolower(trim($gameName));

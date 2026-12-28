@@ -10,12 +10,12 @@ use App\Models\ActivityLog;
 use App\Models\AppSetting;
 use App\Models\BotSession;
 use App\Models\ChatLog;
-use App\Models\TokovoucherDeposit;
+use App\Models\SupplierDeposit;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\WebhookLog;
 use App\Services\BaileysService;
-use App\Services\TokovoucherService;
+use App\Services\VipaymentService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -70,39 +70,26 @@ class ManagementController extends Controller
         ]);
     }
 
-    public function deposit(Request $request, TokovoucherService $tokovoucher): JsonResponse
+    public function deposit(Request $request, VipaymentService $vipayment): JsonResponse
     {
-        $balanceInfo = $tokovoucher->getCachedBalance($request->boolean('refresh'));
+        $balanceInfo = $vipayment->getCachedBalance($request->boolean('refresh'));
 
         return response()->json([
             'ok' => true,
             'balance' => $balanceInfo,
-            'presets' => $tokovoucher->depositMethodPresets(),
-            'deposits' => TokovoucherDeposit::query()->latest()->limit(15)->get(),
+            'presets' => [],
+            'deposit_portal_url' => 'https://vip-reseller.co.id',
+            'supports_api_deposit' => false,
+            'deposits' => SupplierDeposit::query()->latest()->limit(15)->get(),
         ]);
     }
 
-    public function createDeposit(Request $request, TokovoucherService $tokovoucher): JsonResponse
+    public function createDeposit(): JsonResponse
     {
-        $data = $request->validate([
-            'nominal' => ['required', 'integer', 'min:1000', 'max:100000000'],
-            'kode' => ['required', 'string', 'max:32', 'regex:/^[a-zA-Z0-9_-]+$/'],
-        ]);
-
-        $result = $tokovoucher->createDeposit((int) $data['nominal'], strtolower(trim($data['kode'])));
-
-        if (! ($result['ok'] ?? false)) {
-            return response()->json([
-                'ok' => false,
-                'message' => $result['message'] ?? 'Gagal membuat tiket deposit.',
-            ], 422);
-        }
-
         return response()->json([
-            'ok' => true,
-            'message' => 'Tiket deposit berhasil dibuat.',
-            'deposit' => $result['deposit'] ?? null,
-        ]);
+            'ok' => false,
+            'message' => 'VIPayment tidak menyediakan API pembuatan tiket deposit otomatis. Topup saldo dilakukan langsung melalui portal https://vip-reseller.co.id.',
+        ], 422);
     }
 
     public function whatsappStatus(BaileysService $baileys): JsonResponse

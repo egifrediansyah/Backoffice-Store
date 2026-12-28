@@ -139,7 +139,7 @@ class _DashboardTabState extends State<_DashboardTab> {
               color: const Color(0xFFECFDF5),
               child: ListTile(
                 leading: const Icon(Icons.account_balance_wallet_rounded, color: Color(0xFF047857)),
-                title: const Text('Saldo TokoVoucher', style: TextStyle(fontSize: 12)),
+                title: const Text('Saldo VIPayment', style: TextStyle(fontSize: 12)),
                 subtitle: Text(
                   formatRupiah(balance['amount'] as num),
                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF065F46)),

@@ -83,15 +83,19 @@ return [
         'expiry_minutes' => (int) env('TRIPAY_EXPIRY_MINUTES', 15),
     ],
 
-    'tokovoucher' => [
-        'base_url' => env('TOKOVOUCHER_BASE_URL', 'https://api.tokovoucher.net'),
-        'member_code' => env('TOKOVOUCHER_MEMBER_CODE'),
-        'secret' => env('TOKOVOUCHER_SECRET'),
-        'signature_default' => env('TOKOVOUCHER_SIGNATURE_DEFAULT'),
-        'check_nickname' => (bool) env('TOKOVOUCHER_CHECK_NICKNAME', true),
-        'check_nickname_code' => env('TOKOVOUCHER_CHECK_NICKNAME_CODE', 'CEKML'),
+    'vipayment' => [
+        'base_url' => env('VIPAYMENT_BASE_URL', 'https://vip-reseller.co.id/api'),
+        'api_id' => env('VIPAYMENT_API_ID'),
+        'api_key' => env('VIPAYMENT_API_KEY'),
+        'price_tier' => env('VIPAYMENT_PRICE_TIER', 'auto'),
+        'webhook_allowed_ips' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('VIPAYMENT_WEBHOOK_ALLOWED_IPS', ''))
+        ))),
+        'check_nickname' => (bool) env('VIPAYMENT_CHECK_NICKNAME', true),
+        'use_region_api' => (bool) env('VIPAYMENT_USE_REGION_API', false),
         'nickname_cache_minutes' => (int) env('MLBB_NICKNAME_CACHE_MINUTES', 60),
-        'check_region' => (bool) env('TOKOVOUCHER_CHECK_REGION', true),
+        'check_region' => (bool) env('VIPAYMENT_CHECK_REGION', true),
         'region_checker_url' => env('MLBB_REGION_CHECKER_URL', 'https://api.isan.eu.org/nickname/ml'),
         'allowed_regions' => array_values(array_filter(array_map(
             'trim',

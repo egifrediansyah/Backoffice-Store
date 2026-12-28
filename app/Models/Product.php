@@ -30,20 +30,26 @@ class Product extends Model
     protected $fillable = [
         'code',
         'provider_code',
+        'service_type',
         'operator_id',
         'operator_name',
         'jenis_id',
         'jenis_name',
-        'tokovoucher_category_id',
+        'image_url',
         'name',
+        'has_custom_name',
         'category',
         'region',
         'cost_price',
         'sell_price',
+        'has_manual_price',
+        'markup_percent',
+        'markup_rounding',
         'is_active',
         'disabled_by_admin',
         'supplier_active',
         'show_in_bot',
+        'show_in_web',
         'sort_order',
     ];
 
@@ -52,13 +58,16 @@ class Product extends Model
         return [
             'operator_id' => 'integer',
             'jenis_id' => 'integer',
-            'tokovoucher_category_id' => 'integer',
             'cost_price' => 'integer',
             'sell_price' => 'integer',
+            'has_custom_name' => 'boolean',
+            'has_manual_price' => 'boolean',
+            'markup_percent' => 'decimal:2',
             'is_active' => 'boolean',
             'disabled_by_admin' => 'boolean',
             'supplier_active' => 'boolean',
             'show_in_bot' => 'boolean',
+            'show_in_web' => 'boolean',
             'sort_order' => 'integer',
         ];
     }
@@ -76,6 +85,11 @@ class Product extends Model
     public function scopeForBot($query)
     {
         return $query->where('show_in_bot', true);
+    }
+
+    public function scopeForWeb($query)
+    {
+        return $query->where('show_in_web', true);
     }
 
     public function scopeForRegion($query, ?string $region = null)
@@ -242,6 +256,13 @@ class Product extends Model
             return strtoupper($matches[1]);
         }
 
+        $lower = mb_strtolower($jenisName);
+        foreach (self::COUNTRY_TO_REGION as $country => $region) {
+            if ($region !== self::REGION_ID && str_contains($lower, $country)) {
+                return $region;
+            }
+        }
+
         return self::REGION_ID;
     }
 
@@ -250,18 +271,52 @@ class Product extends Model
      */
     public static function calculateSellingPrice(int $baseCost): int
     {
-        if ($baseCost < 10000) {
-            $margin = 500;
-        } elseif ($baseCost < 50000) {
-            $margin = 1300;
-        } elseif ($baseCost < 150000) {
-            $margin = 2000;
-        } else {
-            $margin = (int) round($baseCost * 0.02);
+        return self::calculatePriceWithRule($baseCost, 'tiered', 0, 'ceil_100');
+    }
+
+    /**
+     * Calculate selling price using flexible margin & rounding rules.
+     */
+    public static function calculatePriceWithRule(
+        int $baseCost,
+        string $marginMode = 'tiered',
+        float $marginValue = 0,
+        string $roundingMode = 'ceil_100',
+    ): int {
+        $baseCost = max(0, $baseCost);
+
+        $margin = match ($marginMode) {
+            'flat' => max(0, (int) round($marginValue)),
+            'percent' => (int) round($baseCost * max(0.0, $marginValue) / 100),
+            default => match (true) {
+                $baseCost < 10000 => 500,
+                $baseCost < 50000 => 1300,
+                $baseCost < 150000 => 2000,
+                default => (int) round($baseCost * 0.02),
+            },
+        };
+
+        return self::applyRounding($baseCost + $margin, $roundingMode);
+    }
+
+    public function priceFromStoredMarkup(int $cost): ?int
+    {
+        if ($this->has_manual_price || $this->markup_percent === null) {
+            return null;
         }
 
-        $rawPrice = $baseCost + $margin;
+        return self::calculatePriceWithRule($cost, 'percent', (float) $this->markup_percent, $this->markup_rounding ?? 'ceil_100');
+    }
 
-        return (int) (ceil($rawPrice / 100) * 100);
+    public static function applyRounding(int $rawPrice, string $roundingMode = 'ceil_100'): int
+    {
+        $rawPrice = max(0, $rawPrice);
+
+        return match ($roundingMode) {
+            'none' => $rawPrice,
+            'ceil_500' => (int) (ceil($rawPrice / 500) * 500),
+            'ceil_1000' => (int) (ceil($rawPrice / 1000) * 1000),
+            default => (int) (ceil($rawPrice / 100) * 100),
+        };
     }
 }

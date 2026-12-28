@@ -8,13 +8,13 @@ use App\Http\Resources\V1\WebhookLogResource;
 use App\Models\BotSession;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
-use App\Services\TokovoucherService;
+use App\Services\VipaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request, TokovoucherService $tokovoucher): JsonResponse
+    public function index(Request $request, VipaymentService $vipayment): JsonResponse
     {
         $user = $request->user();
         $isOwner = (bool) $user?->isOwner();
@@ -46,7 +46,7 @@ class DashboardController extends Controller
         }
 
         $balanceInfo = $user?->hasPermission('deposit')
-            ? $tokovoucher->getCachedBalance()
+            ? $vipayment->getCachedBalance()
             : ['ok' => false, 'balance' => null];
 
         $recentTransactions = $user?->hasPermission('transactions.view')

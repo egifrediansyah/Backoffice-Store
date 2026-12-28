@@ -50,7 +50,7 @@
         <div class="text-[11px] font-semibold text-indigo-700">Sedang Diproses Supplier</div>
         <div class="flex items-baseline justify-between mt-1">
             <span class="text-2xl font-bold text-slate-900">{{ $tabCounts['processing'] }}</span>
-            <span class="text-[11px] text-slate-400">Menunggu TokoVoucher</span>
+            <span class="text-[11px] text-slate-400">Menunggu VIPayment</span>
         </div>
     </a>
     <a href="{{ route('admin.transactions.index', ['tab' => 'unpaid']) }}"

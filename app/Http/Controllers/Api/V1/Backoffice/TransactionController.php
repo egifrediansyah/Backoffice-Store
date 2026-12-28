@@ -6,13 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\V1\ProductResource;
 use App\Http\Resources\V1\TransactionResource;
 use App\Http\Resources\V1\WebhookLogResource;
-use App\Jobs\ProcessTokovoucherOrderJob;
+use App\Jobs\ProcessVipaymentOrderJob;
 use App\Jobs\SendWhatsappJob;
 use App\Models\ActivityLog;
 use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
-use App\Services\TokovoucherStatusSyncService;
+use App\Services\VipaymentStatusSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -110,7 +110,7 @@ class TransactionController extends Controller
         ]);
     }
 
-    public function syncProcessing(TokovoucherStatusSyncService $statusSync): JsonResponse
+    public function syncProcessing(VipaymentStatusSyncService $statusSync): JsonResponse
     {
         $summary = $statusSync->syncPendingTransactions(20);
 
@@ -161,7 +161,7 @@ class TransactionController extends Controller
             "💳 Pembayaran *{$confirmed->invoice_no}* diterima!\nSedang memproses pengiriman *{$confirmed->product_name}* ke akun {$accountLabel}..."
         );
 
-        ProcessTokovoucherOrderJob::dispatch($confirmed->id);
+        ProcessVipaymentOrderJob::dispatch($confirmed->id);
 
         ActivityLog::record(
             'transaction.confirm_payment',
@@ -172,12 +172,12 @@ class TransactionController extends Controller
 
         return response()->json([
             'ok' => true,
-            'message' => "Pembayaran {$confirmed->invoice_no} dikonfirmasi & order sedang dikirim ke TokoVoucher.",
+            'message' => "Pembayaran {$confirmed->invoice_no} dikonfirmasi & order sedang dikirim ke VIPayment.",
             'data' => new TransactionResource($confirmed->fresh('product:id,operator_name')),
         ]);
     }
 
-    public function checkStatus(Transaction $transaction, TokovoucherStatusSyncService $statusSync): JsonResponse
+    public function checkStatus(Transaction $transaction, VipaymentStatusSyncService $statusSync): JsonResponse
     {
         $result = $statusSync->syncTransaction($transaction);
 
@@ -200,33 +200,34 @@ class TransactionController extends Controller
         if ($transaction->payment_status !== Transaction::PAY_PAID) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Hanya transaksi PAID yang bisa di-retry ke TokoVoucher.',
+                'message' => 'Hanya transaksi PAID yang bisa di-retry ke VIPayment.',
             ], 422);
         }
 
         $transaction->update([
             'order_status' => Transaction::ORDER_PENDING,
             'supplier_ref_id' => $transaction->nextSupplierRefId(),
+            'supplier_trx_id' => null,
             'fail_reason' => null,
         ]);
 
-        ProcessTokovoucherOrderJob::dispatch($transaction->id);
+        ProcessVipaymentOrderJob::dispatch($transaction->id);
 
         ActivityLog::record(
             'transaction.retry',
-            "Retry order {$transaction->invoice_no} ke TokoVoucher",
+            "Retry order {$transaction->invoice_no} ke VIPayment",
             'Transaction',
             $transaction->invoice_no,
         );
 
         return response()->json([
             'ok' => true,
-            'message' => "Order {$transaction->invoice_no} dikirim ulang ke antrean TokoVoucher.",
+            'message' => "Order {$transaction->invoice_no} dikirim ulang ke antrean VIPayment.",
             'data' => new TransactionResource($transaction->fresh('product:id,operator_name')),
         ]);
     }
 
-    public function switchAndRetry(Request $request, Transaction $transaction, TokovoucherStatusSyncService $statusSync): JsonResponse
+    public function switchAndRetry(Request $request, Transaction $transaction, VipaymentStatusSyncService $statusSync): JsonResponse
     {
         $data = $request->validate([
             'product_id' => ['required', 'integer', 'exists:products,id'],

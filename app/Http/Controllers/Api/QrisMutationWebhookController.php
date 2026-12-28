@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Jobs\ProcessTokovoucherOrderJob;
+use App\Jobs\ProcessVipaymentOrderJob;
 use App\Jobs\SendWhatsappJob;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
@@ -143,7 +143,7 @@ class QrisMutationWebhookController extends Controller
                 ."Sedang memproses pengiriman *{$trx->product_name}* ke akun {$accountLabel}..."
             );
 
-            ProcessTokovoucherOrderJob::dispatch($trx->id);
+            ProcessVipaymentOrderJob::dispatch($trx->id);
 
             $adminAlert->notify(
                 "✅ *AUTO-APPROVE QRIS MERCHANT*\n"

@@ -35,6 +35,7 @@ class TransactionResource extends JsonResource
             'payment_status' => $this->payment_status,
             'order_status' => $this->order_status,
             'supplier_trx_id' => $this->supplier_trx_id,
+            'supplier_provider' => $this->supplier_provider,
             'serial_number' => $this->serial_number,
             'fail_reason' => $this->fail_reason,
             'unit_results' => $this->unit_results,

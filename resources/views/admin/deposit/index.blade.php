@@ -1,21 +1,21 @@
 @extends('layouts.admin')
 
-@section('title', 'Saldo & Deposit TokoVoucher')
+@section('title', 'Saldo & Akun VIPayment')
 
 @section('content')
 <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
     <div>
-        <h2 class="text-2xl font-bold">Saldo &amp; Deposit TokoVoucher</h2>
-        <p class="text-xs text-slate-500 mt-1">Buat tiket topup saldo TokoVoucher langsung dari dashboard tanpa buka panel TokoVoucher.</p>
+        <h2 class="text-2xl font-bold">Saldo &amp; Akun VIPayment</h2>
+        <p class="text-xs text-slate-500 mt-1">Pantau saldo, level member, dan poin akun VIPayment langsung dari dashboard.</p>
     </div>
 
     <div class="flex items-center gap-3">
         <div class="px-4 py-2 rounded-xl {{ !empty($balanceInfo['ok']) ? 'bg-emerald-50 border border-emerald-200' : 'bg-rose-50 border border-rose-200' }} text-sm">
-            <span class="text-slate-500">Saldo TokoVoucher:</span>
+            <span class="text-slate-500">Saldo VIPayment:</span>
             @if(!empty($balanceInfo['ok']))
                 <span class="font-bold text-emerald-700">Rp {{ number_format($balanceInfo['balance'], 0, ',', '.') }}</span>
-                @if(!empty($balanceInfo['name']))
-                    <span class="text-xs text-slate-400">({{ $balanceInfo['name'] }})</span>
+                @if(!empty($balanceInfo['name']) || !empty($balanceInfo['username']))
+                    <span class="text-xs text-slate-500">({{ $balanceInfo['name'] ?: $balanceInfo['username'] }})</span>
                 @endif
             @else
                 <span class="font-semibold text-rose-700">{{ $balanceInfo['message'] ?? 'Gagal memuat saldo' }}</span>
@@ -32,122 +32,70 @@
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-    <div class="bg-white rounded-xl shadow-sm p-5">
-        <h3 class="font-semibold text-base mb-1">Buat Tiket Deposit Baru</h3>
-        <p class="text-xs text-slate-500 mb-4">Pilih metode pembayaran dan nominal topup. Gunakan <strong>Transfer Pas sesuai Total Transfer</strong> agar saldo masuk otomatis.</p>
+    <div class="bg-white rounded-xl shadow-sm p-5 border border-slate-200">
+        <h3 class="font-semibold text-base mb-1">Topup Saldo Akun VIPayment</h3>
+        <p class="text-xs text-slate-500 mb-4">
+            VIPayment memproses topup saldo melalui portal member resmi (Bank, QRIS, E-Wallet) dan tidak menyediakan API tiket deposit otomatis.
+        </p>
 
-        <form method="POST" action="{{ route('admin.deposit.store') }}" class="space-y-4 text-sm">
-            @csrf
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Metode Pembayaran (`kode`)</label>
-                <select name="kode" id="deposit-kode-select" class="w-full border rounded-lg px-3 py-2 bg-white">
-                    @foreach($methodPresets as $code => $label)
-                        <option value="{{ $code }}" @selected(old('kode', 'qris') === $code)>{{ strtoupper($code) }} — {{ $label }}</option>
-                    @endforeach
-                    <option value="custom" @selected(old('kode') === 'custom')>Lainnya (isi kode manual)</option>
-                </select>
+        <div class="space-y-3 text-sm">
+            <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-slate-700 space-y-2">
+                <div class="font-semibold text-indigo-900">Langkah Deposit Saldo VIPayment:</div>
+                <ol class="list-decimal pl-4 space-y-1">
+                    <li>Login ke dashboard resmi VIPayment di <span class="font-mono font-semibold">vip-reseller.co.id</span>.</li>
+                    <li>Pilih menu <strong>Deposit</strong>, lalu tentukan metode (Bank / E-Wallet / QRIS) dan nominal.</li>
+                    <li>Transfer sesuai nominal tiket; saldo otomatis bertambah dalam beberapa menit.</li>
+                    <li>Klik tombol <strong>Refresh Saldo</strong> di kanan atas untuk memperbarui tampilan saldo.</li>
+                </ol>
             </div>
 
-            <div id="custom-kode-wrapper" class="{{ old('kode') === 'custom' ? '' : 'hidden' }}">
-                <label class="block text-xs font-medium text-slate-600 mb-1">Kode Metode Custom</label>
-                <input type="text" name="custom_kode" value="{{ old('custom_kode') }}" placeholder="Contoh: bca, qris, ovo, dana" class="w-full border rounded-lg px-3 py-2 bg-white">
-                <p class="text-[11px] text-slate-400 mt-1">Lihat daftar kode bank/metode di Member Area TokoVoucher jika menggunakan kode lain.</p>
-            </div>
-
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Nominal Deposit</label>
-                <div class="flex items-center border rounded-lg overflow-hidden bg-white">
-                    <span class="px-3 py-2 bg-slate-50 text-slate-500 text-xs border-r">Rp</span>
-                    <input type="text" inputmode="numeric" name="nominal" id="deposit-nominal-input" value="{{ old('nominal', '50.000') }}" required data-currency class="w-full px-3 py-2 focus:outline-none font-semibold">
-                </div>
-                <div class="flex flex-wrap gap-2 mt-2">
-                    @foreach([25000, 50000, 100000, 250000, 500000] as $presetAmount)
-                        <button type="button" data-preset-nominal="{{ $presetAmount }}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-xs font-medium text-slate-700">
-                            Rp {{ number_format($presetAmount, 0, ',', '.') }}
-                        </button>
-                    @endforeach
-                </div>
-            </div>
-
-            <button class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">
-                Buat Tiket Deposit TokoVoucher
-            </button>
-        </form>
+            <a href="https://vip-reseller.co.id" target="_blank" rel="noopener noreferrer"
+               class="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">
+                Buka Portal Deposit VIPayment ↗
+            </a>
+        </div>
     </div>
 
-    <div class="bg-white rounded-xl shadow-sm p-5">
+    <div class="bg-white rounded-xl shadow-sm p-5 border border-slate-200">
         <div class="flex justify-between items-center mb-3">
-            <h3 class="font-semibold text-base">Instruksi Pembayaran Tiket</h3>
-            @if($activeDeposit)
-                <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 uppercase">
-                    {{ $activeDeposit->status }}
+            <h3 class="font-semibold text-base">Informasi Akun VIPayment</h3>
+            @if(!empty($balanceInfo['level']))
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 uppercase">
+                    {{ $balanceInfo['level'] }}
                 </span>
             @endif
         </div>
 
-        @if($activeDeposit)
-            <div class="space-y-4 text-sm">
-                <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap justify-between items-center gap-3">
-                    <div>
-                        <div class="text-xs text-emerald-700">Total Transfer (Pas hingga digit terakhir)</div>
-                        <div class="text-2xl font-bold text-emerald-800">Rp {{ number_format($activeDeposit->total_transfer, 0, ',', '.') }}</div>
-                    </div>
-                    <button type="button" data-copy="{{ $activeDeposit->total_transfer }}" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium">
-                        Salin Nominal
-                    </button>
-                </div>
+        @if(!empty($balanceInfo['ok']))
+            <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-sm border-t pt-3">
+                <dt class="text-slate-500">Nama Lengkap</dt>
+                <dd class="font-medium text-right">{{ $balanceInfo['name'] ?? '-' }}</dd>
 
-                @if($activeDeposit->isQrUrl())
-                    <div class="text-center border rounded-xl p-4 bg-slate-50">
-                        <img src="{{ $activeDeposit->pay }}" alt="QR Deposit TokoVoucher" class="w-56 h-56 object-contain mx-auto bg-white p-2 rounded-lg border">
-                        <div class="mt-2">
-                            <a href="{{ $activeDeposit->pay }}" target="_blank" class="text-xs text-indigo-600 hover:underline">Buka gambar QR ukuran penuh</a>
-                        </div>
-                    </div>
-                @elseif($activeDeposit->pay)
-                    <div class="p-3 rounded-xl bg-slate-50 border flex flex-wrap justify-between items-center gap-2">
-                        <div>
-                            <div class="text-xs text-slate-500">Nomor Rekening / Virtual Account ({{ $activeDeposit->metode }})</div>
-                            <div class="font-mono text-base font-bold text-slate-800">{{ $activeDeposit->pay }}</div>
-                        </div>
-                        <button type="button" data-copy="{{ $activeDeposit->pay }}" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium">
-                            Salin Rekening/VA
-                        </button>
-                    </div>
-                @endif
+                <dt class="text-slate-500">Username</dt>
+                <dd class="font-mono font-medium text-right">{{ $balanceInfo['username'] ?? '-' }}</dd>
 
-                <dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-xs border-t pt-3">
-                    <dt class="text-slate-500">Metode</dt>
-                    <dd class="font-medium text-right">{{ $activeDeposit->metode }} ({{ strtoupper($activeDeposit->kode) }})</dd>
+                <dt class="text-slate-500">Level Member (Harga)</dt>
+                <dd class="font-semibold text-right text-indigo-700">{{ $balanceInfo['level'] ?? 'Basic' }}</dd>
 
-                    <dt class="text-slate-500">Atas Nama</dt>
-                    <dd class="font-medium text-right">{{ $activeDeposit->pay_name ?? '-' }}</dd>
+                <dt class="text-slate-500">Poin</dt>
+                <dd class="font-medium text-right">{{ number_format($balanceInfo['point'] ?? 0, 0, ',', '.') }}</dd>
 
-                    <dt class="text-slate-500">Nominal Saldo</dt>
-                    <dd class="font-medium text-right">Rp {{ number_format($activeDeposit->nominal, 0, ',', '.') }}</dd>
-
-                    <dt class="text-slate-500">Kode Unik</dt>
-                    <dd class="font-medium text-right">{{ $activeDeposit->kode_unik }}</dd>
-
-                    <dt class="text-slate-500">Biaya Admin</dt>
-                    <dd class="font-medium text-right">Rp {{ number_format($activeDeposit->biaya_admin, 0, ',', '.') }}</dd>
-
-                    <dt class="text-slate-500">Batas Bayar</dt>
-                    <dd class="font-medium text-rose-600 text-right">{{ $activeDeposit->expired_at ?? '-' }}</dd>
-                </dl>
-            </div>
+                <dt class="text-slate-500">Saldo Tersedia</dt>
+                <dd class="font-bold text-right text-emerald-700">Rp {{ number_format($balanceInfo['balance'] ?? 0, 0, ',', '.') }}</dd>
+            </dl>
         @else
-            <div class="py-12 text-center text-sm text-slate-400">
-                Belum ada tiket deposit. Isi form di sebelah kiri untuk membuat tiket deposit baru.
+            <div class="py-10 text-center text-sm text-slate-400">
+                Data profil VIPayment belum tersedia. Pastikan <code class="px-1 py-0.5 bg-slate-100 rounded">VIPAYMENT_API_ID</code> &amp; <code class="px-1 py-0.5 bg-slate-100 rounded">VIPAYMENT_API_KEY</code> sudah diisi di <code class="px-1 py-0.5 bg-slate-100 rounded">.env</code>.
             </div>
         @endif
     </div>
 </div>
 
-<div class="bg-white rounded-xl shadow-sm overflow-x-auto">
+@if($deposits->isNotEmpty())
+<div class="bg-white rounded-xl shadow-sm overflow-x-auto border border-slate-200">
     <div class="px-5 py-4 border-b flex justify-between items-center">
-        <h3 class="font-semibold text-sm">Riwayat Tiket Deposit</h3>
-        <span class="text-xs text-slate-400">15 tiket terbaru</span>
+        <h3 class="font-semibold text-sm">Arsip Riwayat Deposit</h3>
+        <span class="text-xs text-slate-400">Data historis</span>
     </div>
     <table class="w-full text-sm text-left">
         <thead class="bg-slate-50 text-xs text-slate-500 border-b">
@@ -156,13 +104,12 @@
                 <th class="p-3">Metode</th>
                 <th class="p-3">Nominal</th>
                 <th class="p-3">Total Transfer</th>
-                <th class="p-3">Tujuan / QR</th>
                 <th class="p-3">Atas Nama</th>
                 <th class="p-3">Batas Bayar</th>
             </tr>
         </thead>
         <tbody class="divide-y">
-            @forelse($deposits as $dep)
+            @foreach($deposits as $dep)
                 <tr>
                     <td class="p-3 text-xs text-slate-500">{{ $dep->created_at->format('d M Y H:i') }}</td>
                     <td class="p-3">
@@ -171,59 +118,12 @@
                     </td>
                     <td class="p-3">Rp {{ number_format($dep->nominal, 0, ',', '.') }}</td>
                     <td class="p-3 font-semibold text-emerald-700">Rp {{ number_format($dep->total_transfer, 0, ',', '.') }}</td>
-                    <td class="p-3 text-xs">
-                        @if($dep->isQrUrl())
-                            <a href="{{ $dep->pay }}" target="_blank" class="text-indigo-600 hover:underline">Buka QRIS</a>
-                        @else
-                            <span class="font-mono">{{ $dep->pay ?: '-' }}</span>
-                        @endif
-                    </td>
                     <td class="p-3 text-xs">{{ $dep->pay_name ?? '-' }}</td>
                     <td class="p-3 text-xs text-slate-500">{{ $dep->expired_at ?? '-' }}</td>
                 </tr>
-            @empty
-                <tr><td colspan="7" class="p-6 text-center text-slate-400">Belum ada riwayat tiket deposit.</td></tr>
-            @endforelse
+            @endforeach
         </tbody>
     </table>
 </div>
-
-<script>
-    document.querySelectorAll('[data-currency]').forEach((input) => {
-        input.addEventListener('input', () => {
-            const digits = input.value.replace(/\D/g, '');
-            input.value = digits ? new Intl.NumberFormat('id-ID').format(Number(digits)) : '';
-        });
-    });
-
-    const kodeSelect = document.getElementById('deposit-kode-select');
-    const customKodeWrapper = document.getElementById('custom-kode-wrapper');
-    if (kodeSelect && customKodeWrapper) {
-        const toggleCustomKode = () => {
-            customKodeWrapper.classList.toggle('hidden', kodeSelect.value !== 'custom');
-        };
-        kodeSelect.addEventListener('change', toggleCustomKode);
-        toggleCustomKode();
-    }
-
-    const nominalInput = document.getElementById('deposit-nominal-input');
-    document.querySelectorAll('[data-preset-nominal]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            if (!nominalInput) return;
-            const amount = Number(btn.getAttribute('data-preset-nominal'));
-            nominalInput.value = new Intl.NumberFormat('id-ID').format(amount);
-        });
-    });
-
-    document.querySelectorAll('[data-copy]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const text = btn.getAttribute('data-copy');
-            if (!text || !navigator.clipboard) return;
-            await navigator.clipboard.writeText(text);
-            const original = btn.textContent;
-            btn.textContent = 'Tersalin!';
-            setTimeout(() => { btn.textContent = original; }, 1500);
-        });
-    });
-</script>
+@endif
 @endsection

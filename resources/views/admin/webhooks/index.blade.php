@@ -6,12 +6,12 @@
 <div class="flex flex-wrap justify-between items-center gap-4 mb-5">
     <div>
         <h2 class="text-2xl font-bold text-slate-900">Webhook Inspector</h2>
-        <p class="text-xs text-slate-500 mt-1">Log notifikasi masuk dari WhatsApp, GoPay Merchant (MacroDroid), Tripay, dan TokoVoucher.</p>
+        <p class="text-xs text-slate-500 mt-1">Log notifikasi masuk dari WhatsApp, GoPay Merchant (MacroDroid), Tripay, dan VIPayment.</p>
     </div>
     <form method="GET" class="flex gap-2 text-sm">
         <select name="source" class="border border-slate-200 rounded-xl px-3 py-1.5 bg-white">
             <option value="">Semua Source</option>
-            @foreach(['gopay_merchant', 'qris_mutation', 'baileys', 'starsender', 'tripay', 'tokovoucher'] as $src)
+            @foreach(['gopay_merchant', 'qris_mutation', 'baileys', 'starsender', 'tripay', 'vipayment'] as $src)
                 <option value="{{ $src }}" @selected(request('source') === $src)>{{ strtoupper($src) }}</option>
             @endforeach
         </select>

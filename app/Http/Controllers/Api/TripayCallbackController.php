@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Jobs\ProcessTokovoucherOrderJob;
+use App\Jobs\ProcessVipaymentOrderJob;
 use App\Jobs\SendWhatsappJob;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
@@ -98,7 +98,7 @@ class TripayCallbackController extends Controller
                 "💳 Pembayaran *{$trx->invoice_no}* diterima!\nSedang memproses pengiriman *{$trx->product_name}* ke akun {$accountLabel}..."
             );
 
-            ProcessTokovoucherOrderJob::dispatch($trx->id);
+            ProcessVipaymentOrderJob::dispatch($trx->id);
         } elseif (! empty($outcome['expired_or_failed']) && $trx) {
             SendWhatsappJob::dispatch(
                 $trx->customer_phone,

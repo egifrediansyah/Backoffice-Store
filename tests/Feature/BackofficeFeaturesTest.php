@@ -191,31 +191,31 @@ class BackofficeFeaturesTest extends TestCase
     public function test_multi_game_sync_bulk_action_bot_isolation_and_settings(): void
     {
         config()->set('services.whatsapp.driver', 'starsender');
-        config()->set('services.tokovoucher.check_nickname', false);
+        config()->set('services.vipayment.check_nickname', false);
+        config()->set('services.vipayment.base_url', 'https://vip-reseller.co.id/api');
+        config()->set('services.vipayment.api_id', 'VIP-TEST-ID');
+        config()->set('services.vipayment.api_key', 'VIP-TEST-KEY');
 
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
-            'https://api.tokovoucher.net/member/produk/full*' => Http::response([
-                'status' => 1,
-                'data' => [
-                    'operator' => [
-                        ['id' => 1, 'nama' => 'Free Fire & FFMAX', 'status' => 1],
-                        ['id' => 2, 'nama' => 'Mobile Legends', 'status' => 1],
-                    ],
-                    'jenis' => [
-                        ['id' => 10, 'nama' => 'Free Fire Topup', 'operator_id' => 1, 'status' => 1],
-                        ['id' => 20, 'nama' => 'Mobile Legends ID', 'operator_id' => 2, 'status' => 1],
-                    ],
-                    'produk' => [
-                        ['kode_produk' => 'FF5', 'nama' => '5 Diamonds FF', 'price' => 900, 'status' => 1, 'operator_id' => 1, 'jenis_id' => 10, 'kategori_id' => 1],
-                        ['kode_produk' => 'FF70', 'nama' => '70 Diamonds FF', 'price' => 9000, 'status' => 1, 'operator_id' => 1, 'jenis_id' => 10, 'kategori_id' => 1],
-                        ['kode_produk' => 'MLA86', 'nama' => '86 Diamonds', 'price' => 25000, 'status' => 1, 'operator_id' => 2, 'jenis_id' => 20, 'kategori_id' => 1],
-                    ],
-                ],
+            'https://vip-reseller.co.id/api/profile' => Http::response([
+                'result' => true,
+                'data' => ['full_name' => 'Owner Store', 'username' => 'mystre', 'balance' => 500000, 'point' => 0, 'level' => 'Basic'],
+                'message' => 'Success',
             ], 200),
-            'https://api.tokovoucher.net/member*' => Http::response([
-                'status' => 1,
-                'data' => ['saldo' => 500000],
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => [
+                    ['code' => 'FF5', 'game' => 'Free Fire & FFMAX', 'name' => '5 Diamonds FF', 'price' => ['basic' => 900, 'premium' => 890, 'special' => 880], 'status' => 'available'],
+                    ['code' => 'FF70', 'game' => 'Free Fire & FFMAX', 'name' => '70 Diamonds FF', 'price' => ['basic' => 9000, 'premium' => 8900, 'special' => 8800], 'status' => 'available'],
+                    ['code' => 'MLA86', 'game' => 'Mobile Legends A', 'name' => '86 Diamonds', 'price' => ['basic' => 25000, 'premium' => 24800, 'special' => 24600], 'status' => 'available'],
+                ],
+                'message' => 'Success',
+            ], 200),
+            'https://vip-reseller.co.id/api/prepaid' => Http::response([
+                'result' => true,
+                'data' => [],
+                'message' => 'Success',
             ], 200),
         ]);
 
@@ -223,9 +223,9 @@ class BackofficeFeaturesTest extends TestCase
 
         // 1. Sync specific operator (Free Fire & FFMAX)
         $this->actingAs($owner)
-            ->post('/admin/products/sync-tokovoucher', [
+            ->post('/admin/products/sync-vipayment', [
                 'scope' => 'operator',
-                'operator_id' => 1,
+                'operator_name' => 'Free Fire & FFMAX',
                 'margin_mode' => 'tiered',
                 'overwrite_sell_price' => 1,
             ])
@@ -327,37 +327,38 @@ class BackofficeFeaturesTest extends TestCase
             'completed_at' => now()->subDays(2),
         ]);
 
+        config()->set('services.vipayment.base_url', 'https://vip-reseller.co.id/api');
+        config()->set('services.vipayment.api_id', 'VIP-TEST-ID');
+        config()->set('services.vipayment.api_key', 'VIP-TEST-KEY');
+
         Http::fake([
-            'https://api.tokovoucher.net/member/produk/full*' => Http::response([
-                'status' => 1,
-                'data' => [
-                    'operator' => [
-                        ['id' => 1, 'nama' => 'Free Fire & FFMAX', 'status' => 1],
-                        ['id' => 4, 'nama' => 'PUBG Mobile', 'status' => 1],
-                    ],
-                    'jenis' => [
-                        ['id' => 10, 'nama' => 'Free Fire Topup', 'operator_id' => 1, 'status' => 1],
-                        ['id' => 40, 'nama' => 'PUBG Mobile ID', 'operator_id' => 4, 'status' => 1],
-                    ],
-                    'produk' => [
-                        ['kode_produk' => 'FF70', 'nama' => '70 Diamonds FF', 'price' => 9000, 'status' => 1, 'operator_id' => 1, 'jenis_id' => 10, 'kategori_id' => 1],
-                        ['kode_produk' => 'FF15_CUSTOM', 'nama' => '15 Diamonds Promo', 'price' => 2500, 'status' => 1, 'operator_id' => 1, 'jenis_id' => 10, 'kategori_id' => 1],
-                        ['kode_produk' => 'FF999_BLOAT', 'nama' => '999 Diamonds Event Aneh', 'price' => 130000, 'status' => 1, 'operator_id' => 1, 'jenis_id' => 10, 'kategori_id' => 1],
-                        ['kode_produk' => 'PMI325', 'nama' => '325 (300 + 25) UC', 'price' => 85982, 'status' => 1, 'operator_id' => 4, 'jenis_id' => 40, 'kategori_id' => 1],
-                    ],
-                ],
+            'https://vip-reseller.co.id/api/profile' => Http::response([
+                'result' => true,
+                'data' => ['full_name' => 'Owner Store', 'username' => 'mystre', 'balance' => 500000, 'point' => 0, 'level' => 'Basic'],
+                'message' => 'Success',
             ], 200),
-            'https://api.tokovoucher.net/member?*' => Http::response([
-                'status' => 1,
-                'data' => ['saldo' => 500000],
+            'https://vip-reseller.co.id/api/game-feature' => Http::response([
+                'result' => true,
+                'data' => [
+                    ['code' => 'FF70', 'game' => 'Free Fire & FFMAX', 'name' => '70 Diamonds FF', 'price' => ['basic' => 9000], 'status' => 'available'],
+                    ['code' => 'FF15_CUSTOM', 'game' => 'Free Fire & FFMAX', 'name' => '15 Diamonds Promo', 'price' => ['basic' => 2500], 'status' => 'available'],
+                    ['code' => 'FF999_BLOAT', 'game' => 'Free Fire & FFMAX', 'name' => '999 Diamonds Event Aneh', 'price' => ['basic' => 130000], 'status' => 'available'],
+                    ['code' => 'PMI325', 'game' => 'PUBG Mobile', 'name' => '325 (300 + 25) UC', 'price' => ['basic' => 85982], 'status' => 'available'],
+                ],
+                'message' => 'Success',
+            ], 200),
+            'https://vip-reseller.co.id/api/prepaid' => Http::response([
+                'result' => true,
+                'data' => [],
+                'message' => 'Success',
             ], 200),
         ]);
 
         // 1. Sync with only_popular=1 -> FF70 (popular preset) active, FF999_BLOAT stays inactive, FF15_CUSTOM stays manually disabled on re-sync
         $this->actingAs($owner)
-            ->post('/admin/products/sync-tokovoucher', [
+            ->post('/admin/products/sync-vipayment', [
                 'scope' => 'operator',
-                'operator_id' => 1,
+                'operator_name' => 'Free Fire & FFMAX',
                 'only_popular' => 1,
             ])
             ->assertRedirect();
@@ -368,9 +369,9 @@ class BackofficeFeaturesTest extends TestCase
 
         // PUBG Mobile with parenthesized UC format ("325 (300 + 25) UC") must also auto-curate to active
         $this->actingAs($owner)
-            ->post('/admin/products/sync-tokovoucher', [
+            ->post('/admin/products/sync-vipayment', [
                 'scope' => 'operator',
-                'operator_id' => 4,
+                'operator_name' => 'PUBG Mobile',
                 'only_popular' => 1,
             ])
             ->assertRedirect();
@@ -392,7 +393,7 @@ class BackofficeFeaturesTest extends TestCase
             ->get('/admin/products?operator='.urlencode('Free Fire & FFMAX'))
             ->assertOk()
             ->assertSee('Dibeli 1x')
-            ->assertSee('Auto-Centang Item Biasa Dibeli User');
+            ->assertDontSee('Auto-Centang Item Biasa Dibeli User');
     }
 
     public function test_bulk_action_with_apply_filtered_updates_all_pages_for_a_game(): void
@@ -441,6 +442,46 @@ class BackofficeFeaturesTest extends TestCase
 
         $this->assertSame(0, Product::query()->where('operator_name', 'Mobile Legends')->where('show_in_bot', true)->count());
         $this->assertDatabaseHas('products', ['code' => 'PMI60', 'show_in_bot' => true]);
+
+        $protected = Product::query()->where('code', 'MLTEST1')->firstOrFail();
+        $transaction = Transaction::query()->create([
+            'invoice_no' => 'INV-BULK-DELETE',
+            'customer_phone' => '628111111111',
+            'product_id' => $protected->id,
+            'product_code' => $protected->code,
+            'product_name' => $protected->name,
+            'game_id' => '12345678',
+            'server_id' => '1234',
+            'sell_price' => 1500,
+            'cost_price' => 1000,
+            'payment_fee' => 0,
+            'net_profit' => 500,
+            'payment_status' => Transaction::PAY_PAID,
+            'order_status' => Transaction::ORDER_SUCCESS,
+        ]);
+        $selected = Product::query()->where('code', 'MLTEST2')->firstOrFail();
+        $this->post('/admin/products/bulk-action', [
+            'action' => 'delete',
+            'product_ids' => [$selected->id],
+        ])->assertRedirect()->assertSessionHas('success');
+        $this->assertDatabaseMissing('products', ['id' => $selected->id]);
+        $this->assertDatabaseCount('products', 40);
+
+        $this->post('/admin/products/bulk-action', [
+            'action' => 'delete',
+            'apply_filtered' => '1',
+            'operator' => 'Mobile Legends',
+        ])->assertRedirect()->assertSessionHas('error', '38 produk dihapus dari toko. 1 produk dilewati untuk melindungi riwayat transaksi.');
+        $this->assertDatabaseCount('products', 2);
+        $this->assertDatabaseHas('products', ['id' => $protected->id]);
+        $this->assertSame($protected->id, $transaction->fresh()->product_id);
+        $this->assertDatabaseHas('products', ['code' => 'PMI60']);
+
+        $viewer = User::factory()->withRole(User::ROLE_CS, ['products.view'])->create();
+        $this->actingAs($viewer)->post('/admin/products/bulk-action', [
+            'action' => 'delete', 'apply_filtered' => '1',
+        ])->assertForbidden();
+        $this->assertDatabaseCount('products', 2);
     }
 
     public function test_dashboard_accumulation_and_revenue_cards_are_visible_only_to_owner(): void

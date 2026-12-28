@@ -6,17 +6,17 @@ use App\Http\Controllers\Controller;
 use App\Models\BotSession;
 use App\Models\ChatLog;
 use App\Models\Product;
-use App\Models\TokovoucherDeposit;
+use App\Models\SupplierDeposit;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
-use App\Services\TokovoucherService;
+use App\Services\VipaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function index(TokovoucherService $tokovoucher): View
+    public function index(VipaymentService $vipayment): View
     {
         $isOwner = (bool) auth()->user()?->isOwner();
 
@@ -45,7 +45,7 @@ class DashboardController extends Controller
             $stats['month_success_count'] = (clone $monthPaid)->where('order_status', Transaction::ORDER_SUCCESS)->count();
         }
 
-        $balanceInfo = auth()->user()?->hasPermission('deposit') ? $tokovoucher->getCachedBalance() : ['ok' => false];
+        $balanceInfo = auth()->user()?->hasPermission('deposit') ? $vipayment->getCachedBalance() : ['ok' => false];
         $recentTransactions = auth()->user()?->hasPermission('transactions.view')
             ? Transaction::query()->latest()->limit(10)->get()
             : collect();
@@ -71,8 +71,8 @@ class DashboardController extends Controller
 
         $webhookMaxId = (int) WebhookLog::query()->max('id');
 
-        $depositCount = TokovoucherDeposit::query()->count();
-        $depositUpdated = (string) TokovoucherDeposit::query()->max('updated_at');
+        $depositCount = SupplierDeposit::query()->count();
+        $depositUpdated = (string) SupplierDeposit::query()->max('updated_at');
 
         $latestTrx = Transaction::query()
             ->latest('updated_at')

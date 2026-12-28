@@ -7,7 +7,7 @@ use App\Http\Controllers\Admin\InboxController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\ReportController;
 use App\Http\Controllers\Admin\SettingController;
-use App\Http\Controllers\Admin\TokovoucherDepositController;
+use App\Http\Controllers\Admin\SupplierDepositController;
 use App\Http\Controllers\Admin\TransactionController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\WebhookLogController;
@@ -46,10 +46,19 @@ Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
     Route::get('/products', [ProductController::class, 'index'])
         ->middleware('permission:products.view')
         ->name('products.index');
+    Route::get('/products/vipayment', [ProductController::class, 'vipaymentManager'])
+        ->middleware('permission:products.view')
+        ->name('products.vipayment');
+    Route::get('/products/vipayment/items', [ProductController::class, 'vipaymentItems'])
+        ->middleware('permission:products.view')
+        ->name('products.vipayment.items');
 
     Route::middleware('permission:products.manage')->group(function () {
         Route::post('/products', [ProductController::class, 'store'])->name('products.store');
-        Route::post('/products/sync-tokovoucher', [ProductController::class, 'syncTokovoucher'])->name('products.sync-tokovoucher');
+        Route::post('/products/vipayment/fetch', [ProductController::class, 'fetchVipaymentCatalog'])->name('products.vipayment.fetch');
+        Route::post('/products/vipayment/preview', [ProductController::class, 'previewVipaymentSync'])->name('products.vipayment.preview');
+        Route::post('/products/vipayment/execute', [ProductController::class, 'executeVipaymentSync'])->name('products.vipayment.execute');
+        Route::post('/products/sync-vipayment', [ProductController::class, 'syncVipayment'])->name('products.sync-vipayment');
         Route::post('/products/bulk-action', [ProductController::class, 'bulkAction'])->name('products.bulk-action');
         Route::post('/products/auto-curate', [ProductController::class, 'autoCurate'])->name('products.auto-curate');
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
@@ -61,9 +70,9 @@ Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
     });
 
     Route::middleware('permission:deposit')->group(function () {
-        Route::get('/deposit', [TokovoucherDepositController::class, 'index'])->name('deposit.index');
-        Route::post('/deposit', [TokovoucherDepositController::class, 'store'])->name('deposit.store');
-        Route::post('/deposit/refresh-balance', [TokovoucherDepositController::class, 'refreshBalance'])->name('deposit.refresh-balance');
+        Route::get('/deposit', [SupplierDepositController::class, 'index'])->name('deposit.index');
+        Route::post('/deposit', [SupplierDepositController::class, 'store'])->name('deposit.store');
+        Route::post('/deposit/refresh-balance', [SupplierDepositController::class, 'refreshBalance'])->name('deposit.refresh-balance');
     });
 
     Route::middleware('permission:whatsapp')->group(function () {

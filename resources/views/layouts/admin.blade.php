@@ -3,15 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'MLBB Bot Backoffice')</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-slate-100 text-slate-800 min-h-screen flex">
-    <aside class="w-64 bg-slate-900 text-slate-100 flex flex-col shrink-0">
+<body class="bg-slate-100 text-slate-800 min-h-screen flex @hasSection('responsive-admin-nav') flex-col lg:flex-row @endif">
+    @hasSection('responsive-admin-nav')
+        <div class="bg-slate-900 px-4 py-3 text-white lg:hidden">
+            <button type="button" id="admin-mobile-menu" aria-controls="admin-sidebar" aria-expanded="false" class="rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold">
+                Menu Backoffice
+            </button>
+        </div>
+    @endif
+    <aside id="admin-sidebar" class="bg-slate-900 text-slate-100 flex-col shrink-0 @hasSection('responsive-admin-nav') hidden lg:flex lg:w-64 @else flex w-64 @endif">
         @php $currentUser = auth()->user(); @endphp
         <div class="p-5 border-b border-slate-800">
             <h1 class="font-bold text-lg tracking-tight">{{ \App\Models\AppSetting::getValue('store_name', (string) config('app.name', 'MYSTRÉ Store')) }}</h1>
-            <p class="text-xs text-slate-400">WA Gateway · QRIS · TokoVoucher</p>
+            <p class="text-xs text-slate-400">WA Gateway · QRIS · VIPayment</p>
         </div>
         <nav class="flex-1 p-3 space-y-4 text-sm overflow-y-auto">
             <div class="space-y-1">
@@ -45,7 +53,7 @@
                     @endif
                     @if($currentUser?->hasPermission('deposit'))
                         <a href="{{ route('admin.deposit.index') }}" class="flex items-center gap-2.5 px-3 py-2 rounded-xl {{ request()->routeIs('admin.deposit.*') ? 'bg-indigo-600 text-white font-semibold' : 'hover:bg-slate-800 text-slate-300' }}">
-                            <span>💰</span><span>Saldo TokoVoucher</span>
+                            <span>💰</span><span>Saldo VIPayment</span>
                         </a>
                     @endif
                 </div>
@@ -117,7 +125,7 @@
         </div>
     </aside>
 
-    <main id="admin-main-content" class="flex-1 p-6 overflow-x-auto">
+    <main id="admin-main-content" class="flex-1 min-w-0 overflow-x-auto @hasSection('responsive-admin-nav') p-3 sm:p-5 lg:p-6 @else p-6 @endif">
         @if(session('success'))
             <div class="mb-4 px-4 py-3 rounded-lg bg-emerald-100 text-emerald-800 text-sm">{{ session('success') }}</div>
         @endif
@@ -408,8 +416,10 @@
                 if (path.startsWith('/admin/inbox')) {
                     return prev.chats_sig !== next.chats_sig || prev.transactions_sig !== next.transactions_sig;
                 }
-                if (path.startsWith('/admin/products')) {
-                    return prev.products_sig !== next.products_sig;
+                if (path === '/admin/products') {
+                    return !document.getElementById('vpm-panel-manager') || document.getElementById('vpm-panel-manager').classList.contains('hidden')
+                        ? prev.products_sig !== next.products_sig
+                        : false;
                 }
                 if (path.startsWith('/admin/deposit')) {
                     return prev.deposits_sig !== next.deposits_sig;
@@ -477,13 +487,13 @@
                 }
                 if (prev.deposits_sig !== next.deposits_sig) {
                     return {
-                        title: 'Update Deposit TokoVoucher',
-                        body: 'Ada pembaruan tiket deposit saldo TokoVoucher.',
+                        title: 'Update Deposit VIPayment',
+                        body: 'Ada pembaruan data deposit saldo VIPayment.',
                         link: !path.startsWith('/admin/deposit') ? routes.deposit : null,
-                        linkLabel: 'Buka Deposit',
+                        linkLabel: 'Buka Saldo',
                         dotClass: 'bg-emerald-400',
                         soundType: 'info',
-                        voice: 'Update deposit TokoVoucher',
+                        voice: 'Update deposit VIPayment',
                     };
                 }
                 return null;
