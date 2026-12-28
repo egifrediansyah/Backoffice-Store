@@ -268,19 +268,20 @@ class ProductController extends Controller
     }
 
     public function vipaymentManager(
+        Request $request,
         VipaymentService $vipayment,
         VipaymentCatalogManagerService $manager,
     ): JsonResponse {
         return response()->json([
             'ok' => true,
             'balance' => $vipayment->getCachedBalance(),
-            'catalog' => $manager->buildViewPayload(),
+            'catalog' => $manager->buildViewPayload(includeCatalogRegions: $request->boolean('include_catalog_regions')),
         ]);
     }
 
     public function vipaymentItems(Request $request, VipaymentCatalogManagerService $manager): JsonResponse
     {
-        return response()->json($manager->queryItems($request->all()));
+        return response()->json($manager->queryItems($request->all(), includeCatalogRegions: $request->boolean('include_catalog_regions')));
     }
 
     public function fetchVipaymentCatalog(
@@ -306,7 +307,7 @@ class ProductController extends Controller
             'ok' => true,
             'message' => $result['message'],
             'balance' => $vipayment->getCachedBalance(true),
-            'catalog' => $manager->buildViewPayload($result['snapshot'] ?? null),
+            'catalog' => $manager->buildViewPayload($result['snapshot'] ?? null, $request->boolean('include_catalog_regions')),
         ]);
     }
 
@@ -323,7 +324,7 @@ class ProductController extends Controller
         VipaymentCatalogManagerService $manager,
         VipaymentService $vipayment,
     ): JsonResponse {
-        $options = $this->validateManagerActionRequest($request);
+        $options = $this->validateManagerActionRequest($request, executing: true);
         $result = $manager->executeAction($options);
 
         if (! ($result['ok'] ?? false)) {
@@ -333,25 +334,30 @@ class ProductController extends Controller
         return response()->json([
             ...$result,
             'balance' => $vipayment->getCachedBalance(),
-            'catalog' => $manager->buildViewPayload(),
+            'catalog' => $manager->buildViewPayload(includeCatalogRegions: $request->boolean('include_catalog_regions')),
         ]);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function validateManagerActionRequest(Request $request): array
+    private function validateManagerActionRequest(Request $request, bool $executing = false): array
     {
-        return $request->validate([
+        $review = $request->boolean('review_import');
+        $persistMarkup = $review && $request->input('margin_mode') === 'percent';
+        $validated = $request->validate([
+            'review_import' => ['sometimes', 'boolean'],
             'mode' => ['required', Rule::in([
                 VipaymentCatalogManagerService::MODE_IMPORT_SELECTED,
-                VipaymentCatalogManagerService::MODE_UPDATE_COST,
-                VipaymentCatalogManagerService::MODE_UPDATE_SELL_PRICE,
-                VipaymentCatalogManagerService::MODE_UPDATE_AVAILABILITY,
-                VipaymentCatalogManagerService::MODE_SYNC_BRAND,
-                VipaymentCatalogManagerService::MODE_SYNC_ALL_EXISTING,
+                ...($review ? [] : [
+                    VipaymentCatalogManagerService::MODE_UPDATE_COST,
+                    VipaymentCatalogManagerService::MODE_UPDATE_SELL_PRICE,
+                    VipaymentCatalogManagerService::MODE_UPDATE_AVAILABILITY,
+                    VipaymentCatalogManagerService::MODE_SYNC_BRAND,
+                    VipaymentCatalogManagerService::MODE_SYNC_ALL_EXISTING,
+                ]),
             ])],
-            'selected_keys' => ['nullable', 'array'],
+            'selected_keys' => $review ? ['required', 'array', 'min:1', 'max:20000'] : ['nullable', 'array'],
             'selected_keys.*' => ['string', 'max:120'],
             'brand' => ['nullable', 'string', 'max:120'],
             'only_popular' => ['nullable', 'boolean'],
@@ -366,11 +372,16 @@ class ProductController extends Controller
                 VipaymentCatalogManagerService::PUB_DRAFT,
             ])],
             'margin_mode' => ['nullable', Rule::in(['tiered', 'flat', 'percent', 'manual'])],
-            'margin_value' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
+            'margin_value' => $persistMarkup
+                ? ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:100']
+                : ['nullable', 'numeric', 'min:0', 'max:10000000'],
+            'price_preview_token' => $review && $executing ? ['required', 'string', 'size:64'] : ['exclude'],
             'rounding_mode' => ['nullable', Rule::in(['none', 'ceil_100', 'ceil_500', 'ceil_1000'])],
             'manual_prices' => ['nullable', 'array'],
             'manual_prices.*' => ['nullable', 'integer', 'min:0'],
         ]);
+
+        return [...$validated, 'web_import_review' => $review, 'persist_markup' => $persistMarkup];
     }
 
     private function filteredQuery(Request $request): Builder

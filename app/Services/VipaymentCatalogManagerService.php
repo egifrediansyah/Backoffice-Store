@@ -206,7 +206,7 @@ class VipaymentCatalogManagerService
      */
     public function queryItems(array $filters = [], ?array $snapshot = null, bool $includeCatalogRegions = false): array
     {
-        $payload = $this->buildViewPayload($snapshot);
+        $payload = $this->buildViewPayload($snapshot, $includeCatalogRegions);
         $items = collect($payload['items'] ?? []);
 
         $search = mb_strtolower(trim((string) ($filters['search'] ?? '')));
@@ -218,7 +218,6 @@ class VipaymentCatalogManagerService
             : '';
         $catalogRegions = [];
         if ($includeCatalogRegions) {
-            $items = $items->map(fn (array $item): array => [...$item, 'catalog_region' => $this->catalogRegion($item)]);
             $catalogRegions = $items
                 ->filter(fn (array $item): bool => $brand === '' || $item['operator_name'] === $brand)
                 ->pluck('catalog_region')->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
@@ -358,7 +357,7 @@ class VipaymentCatalogManagerService
      * @param  array<string, mixed>|null  $snapshot
      * @return array<string, mixed>
      */
-    public function buildViewPayload(?array $snapshot = null): array
+    public function buildViewPayload(?array $snapshot = null, bool $includeCatalogRegions = false): array
     {
         $snapshot ??= $this->getCachedSnapshot();
 
@@ -412,6 +411,9 @@ class VipaymentCatalogManagerService
 
             $brandsSet[$row['operator_name']] = ($brandsSet[$row['operator_name']] ?? 0) + 1;
             $categoriesSet[$row['category']] = true;
+            if ($includeCatalogRegions) {
+                $row['catalog_region'] = $this->catalogRegion($row);
+            }
             $mergedItems[] = $row;
         }
 
@@ -540,7 +542,8 @@ class VipaymentCatalogManagerService
             $cost += (int) $item['cost_price'];
             $sell += $op['new_sell_price'];
             $rows[$this->itemKey($item['service_type'], $item['provider_code'])] = [
-                (int) $item['cost_price'], $op['new_sell_price'], $op['new_is_active'],
+                (int) $item['cost_price'], $op['new_sell_price'], (bool) $item['available'],
+                $op['new_is_active'], $op['new_show_in_web'], $op['new_show_in_bot'],
             ];
         }
         ksort($rows);

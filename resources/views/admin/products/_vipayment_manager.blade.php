@@ -119,6 +119,18 @@
             <label id="vpm-manual-field" class="hidden block text-sm font-semibold text-slate-700">Harga jual manual (Rp)
                 <input id="vpm-sell-price" type="number" min="1" step="1" disabled required class="mt-1 block w-full rounded-xl border border-slate-200 px-3 py-2">
             </label>
+            <div id="vpm-live-pricing" role="status" class="rounded-xl bg-slate-50 p-3 text-sm">
+                <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span class="text-slate-600">Estimasi harga jual</span>
+                    <strong id="vpm-live-sell" class="text-slate-900">—</strong>
+                </div>
+                <div class="mt-1 flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span class="font-semibold text-slate-700">Estimasi keuntungan kotor</span>
+                    <strong id="vpm-live-profit">—</strong>
+                </div>
+                <p id="vpm-live-breakdown" class="mt-1 text-xs text-slate-600" hidden></p>
+                <p class="mt-1 text-xs text-slate-500">Harga jual dikurangi modal, sebelum biaya lain.</p>
+            </div>
             <p class="text-xs text-slate-500">Harga otomatis dibulatkan ke atas ke kelipatan Rp100 dan mengikuti perubahan modal. Harga manual tidak berubah.</p>
             <label class="block text-sm font-semibold text-slate-700">Tampilkan produk di
                 <select id="vpm-publication" class="mt-1 block w-full rounded-xl border border-slate-200 px-3 py-2">
@@ -186,7 +198,9 @@
     const on = (id, event, fn) => $(id)?.addEventListener(event, fn);
     const fmt = value => 'Rp ' + new Intl.NumberFormat('id-ID').format(value);
     const esc = value => String(value ?? '').replace(/[&<>"']/g, char => '&#' + char.charCodeAt(0) + ';');
-    const recommended = cost => Math.ceil((cost + (cost < 10000 ? 500 : cost < 50000 ? 1300 : cost < 150000 ? 2000 : Math.round(cost * 0.02))) / 100) * 100;
+    const tieredMargin = cost => cost < 10000 ? 500 : cost < 50000 ? 1300 : cost < 150000 ? 2000 : Math.round(cost * 0.02);
+    const roundSellingPrice = price => Math.ceil(price / 100) * 100;
+    const recommended = cost => roundSellingPrice(cost + tieredMargin(cost));
     let catalog = @json($catalogPayload);
     let items = [];
     let page = 1;
@@ -538,6 +552,34 @@
         const fields = [mode, custom, manual, publication].filter(Boolean);
         const saveLabel = single ? 'Simpan produk' : 'Simpan semua terpilih';
 
+        function updateLivePricing() {
+            if (!single || !selected) return;
+            const cost = Number(selected.cost_price);
+            let sell = null;
+            let margin = null;
+            let ruleLabel = 'Margin bertingkat';
+            if (mode.value === 'tiered') {
+                margin = tieredMargin(cost);
+            } else if (mode.value === 'manual') {
+                if (manual.value && manual.validity.valid) sell = manual.valueAsNumber;
+            } else if (mode.value !== 'custom' || (custom.value && custom.validity.valid)) {
+                const rate = mode.value === 'custom' ? custom.valueAsNumber : Number(mode.value);
+                margin = Math.round(cost * Math.round(rate * 100) / 10000);
+                ruleLabel = `Markup ${rate.toLocaleString('id-ID')}%`;
+            }
+            if (margin !== null) sell = roundSellingPrice(cost + margin);
+
+            const profit = sell === null ? null : sell - cost;
+            const breakdown = $('vpm-live-breakdown');
+            breakdown.hidden = margin === null;
+            breakdown.textContent = margin === null ? '' : `${ruleLabel}: ${fmt(margin)} · Tambahan pembulatan: ${fmt(profit - margin)}`;
+            $('vpm-live-sell').textContent = sell === null ? '—' : fmt(sell);
+            const output = $('vpm-live-profit');
+            output.textContent = profit === null ? '—' : fmt(profit);
+            output.classList.toggle('text-emerald-700', profit !== null && profit > 0);
+            output.classList.toggle('text-rose-700', profit !== null && profit < 0);
+        }
+
         function updateFields() {
             const isCustom = mode.value === 'custom';
             const isManual = mode.value === 'manual';
@@ -547,15 +589,18 @@
                 $('vpm-manual-field').classList.toggle('hidden', !isManual);
                 manual.disabled = busy || !isManual;
             }
+            if (!busy) updateLivePricing();
         }
         function clearReview() {
             review = null;
+            if (single) $('vpm-live-pricing').classList.remove('hidden');
             pricing.classList.add('hidden');
             error.classList.add('hidden');
             confirm.textContent = 'Pratinjau harga';
         }
         for (const field of fields) {
-            field.addEventListener('input', () => { clearReview(); updateFields(); });
+            const event = field === mode || field === publication ? 'change' : 'input';
+            field.addEventListener(event, () => { clearReview(); updateFields(); });
         }
         cancel.addEventListener('click', () => { if (!busy) modal.close(); });
         modal.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
@@ -588,6 +633,7 @@
                     pricing.textContent = `${label}Modal: ${fmt(cost)} · ${label}Harga jual: ${fmt(sell)} · ${label}Laba kotor sebelum biaya: ${fmt(gross_profit)}`;
                     pricing.classList.toggle('text-rose-700', gross_profit <= 0);
                     pricing.classList.remove('hidden');
+                    if (single) $('vpm-live-pricing').classList.add('hidden');
                     confirm.textContent = saveLabel;
                     return;
                 }

@@ -90,6 +90,77 @@ class VipaymentProductManagerTest extends TestCase
         $this->assertDatabaseCount('products', 0);
     }
 
+    public function test_v1_opt_in_import_reviews_pricing_without_breaking_legacy_clients(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['https://vip-reseller.co.id/api/profile' => Http::response(['result' => true, 'data' => ['balance' => 0, 'level' => 'Basic']])]);
+        Cache::put('vipayment_balance', ['ok' => true, 'balance' => 0]);
+        $snapshot = [
+            'fetched_at' => now()->toIso8601String(),
+            'tier' => 'basic',
+            'items' => array_map(fn (string $code): array => [
+                'provider_code' => $code,
+                'service_type' => 'game',
+                'operator_id' => null,
+                'operator_name' => 'Mobile Legends',
+                'jenis_name' => 'Mobile Legends',
+                'name' => '5 Diamonds',
+                'category' => 'diamond',
+                'region' => 'ID',
+                'cost_price' => 1676,
+                'available' => true,
+            ], ['MLPH1', 'MLA1', 'ML2']),
+        ];
+        Cache::put(VipaymentCatalogManagerService::SNAPSHOT_CACHE_KEY, $snapshot);
+        $url = '/api/v1/backoffice/products/vipayment';
+        $viewer = User::factory()->withRole(User::ROLE_OPERATOR, ['products.view'])->create();
+        $owner = User::factory()->create();
+        $this->withToken($viewer->createToken('test')->plainTextToken)
+            ->getJson($url.'?include_catalog_regions=1')->assertOk()
+            ->assertJsonPath('catalog.items.0.catalog_region', 'Filipina (PH)')
+            ->assertJsonPath('catalog.items.0.region', 'ID')
+            ->assertJsonPath('catalog.items.1.catalog_region', 'Varian A (region belum diketahui)');
+        $this->getJson($url)->assertOk()->assertJsonMissingPath('catalog.items.0.catalog_region');
+        $this->postJson($url.'/preview', ['review_import' => true])->assertForbidden();
+        $this->postJson($url.'/execute', ['review_import' => true])->assertForbidden();
+        auth()->forgetGuards();
+        $this->withToken($owner->createToken('test')->plainTextToken);
+        $payload = [
+            'mode' => 'import_selected', 'review_import' => true, 'selected_keys' => ['game:MLPH1'],
+            'margin_mode' => 'percent', 'margin_value' => 3, 'rounding_mode' => 'ceil_100',
+            'publication' => 'draft',
+        ];
+        $this->postJson($url.'/preview', [...$payload, 'selected_keys' => []])
+            ->assertUnprocessable()->assertJsonValidationErrors('selected_keys');
+        $this->postJson($url.'/preview', [...$payload, 'margin_value' => 1.234])
+            ->assertUnprocessable()->assertJsonValidationErrors('margin_value');
+        $this->postJson($url.'/execute', $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('price_preview_token');
+        $preview = $this->postJson($url.'/preview', $payload)->assertOk()
+            ->assertJsonPath('pricing.cost', 1676)->assertJsonPath('pricing.sell', 1800)
+            ->assertJsonPath('pricing.gross_profit', 124);
+        $this->assertDatabaseCount('products', 0);
+        $snapshot['items'][0]['available'] = false;
+        Cache::put(VipaymentCatalogManagerService::SNAPSHOT_CACHE_KEY, $snapshot);
+        $this->postJson($url.'/execute', [...$payload, 'price_preview_token' => $preview->json('price_preview_token')])
+            ->assertUnprocessable();
+        $this->assertDatabaseCount('products', 0);
+        $token = $this->postJson($url.'/preview', $payload)->assertOk()->json('price_preview_token');
+        $this->postJson($url.'/execute', [...$payload, 'price_preview_token' => $token, 'include_catalog_regions' => true])
+            ->assertOk()->assertJsonPath('added', 1)->assertJsonPath('catalog.items.0.catalog_region', 'Filipina (PH)');
+        $this->assertDatabaseHas('products', ['provider_code' => 'MLPH1', 'markup_percent' => 3, 'markup_rounding' => 'ceil_100']);
+
+        $legacy = ['mode' => 'import_selected', 'selected_keys' => ['game:ML2'], 'margin_mode' => 'percent', 'margin_value' => 5];
+        $this->postJson($url.'/preview', $legacy)->assertOk()->assertJsonMissingPath('pricing');
+        $this->postJson($url.'/execute', $legacy)->assertOk()->assertJsonPath('added', 1);
+        $this->assertDatabaseHas('products', ['provider_code' => 'ML2', 'markup_percent' => null]);
+        $this->assertDatabaseMissing('products', ['provider_code' => 'MLA1']);
+        $snapshot['items'][0]['cost_price'] = 10000;
+        Cache::put(VipaymentCatalogManagerService::SNAPSHOT_CACHE_KEY, $snapshot);
+        $this->postJson($url.'/execute', ['mode' => 'update_cost_existing'])->assertOk();
+        $this->assertDatabaseHas('products', ['provider_code' => 'MLPH1', 'cost_price' => 10000, 'sell_price' => 10300]);
+    }
+
     public function test_fetch_catalog_caches_without_writing_db_and_never_exposes_credentials(): void
     {
         Http::fake([
