@@ -166,7 +166,7 @@ class ProductController extends Controller
         $applyFiltered = $request->boolean('apply_filtered');
 
         $data = $request->validate([
-            'action' => ['required', 'in:activate,deactivate,show_in_bot,hide_from_bot,reprice_tiered'],
+            'action' => ['required', 'in:activate,deactivate,show_in_bot,hide_from_bot,reprice_tiered,delete'],
             'apply_filtered' => ['nullable', 'boolean'],
             'product_ids' => [$applyFiltered ? 'nullable' : 'required', 'array', $applyFiltered ? 'min:0' : 'min:1'],
             'product_ids.*' => ['integer', 'exists:products,id'],
@@ -183,6 +183,25 @@ class ProductController extends Controller
                 'ok' => false,
                 'message' => 'Tidak ada produk yang cocok untuk aksi massal ini.',
             ], 422);
+        }
+
+        if ($data['action'] === 'delete') {
+            $deleted = Product::query()->whereIntegerInRaw('id', $ids)->doesntHave('transactions')->delete();
+            $skipped = $count - $deleted;
+
+            ActivityLog::record(
+                'product.bulk',
+                "Menghapus {$deleted} produk; {$skipped} dilewati via API",
+                'Product',
+                null,
+                ['action' => 'delete', 'count' => $deleted, 'skipped' => $skipped, 'apply_filtered' => $applyFiltered],
+            );
+
+            return response()->json([
+                'ok' => true,
+                'message' => "{$deleted} produk dihapus. {$skipped} dilewati karena punya riwayat transaksi.",
+                'affected' => $deleted,
+            ]);
         }
 
         match ($data['action']) {

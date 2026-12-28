@@ -15,6 +15,43 @@ class BackofficeApiV1Test extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_bulk_delete_keeps_products_with_transactions(): void
+    {
+        $owner = User::factory()->create(['role' => User::ROLE_OWNER]);
+        [$used, $unused] = array_map(fn (string $code): Product => Product::query()->create([
+            'code' => $code,
+            'provider_code' => $code,
+            'name' => $code,
+            'category' => 'diamond',
+            'cost_price' => 1000,
+            'sell_price' => 1500,
+        ]), ['USED', 'UNUSED']);
+        Transaction::query()->create([
+            'invoice_no' => 'INV-DEL-1',
+            'customer_phone' => '620000000000',
+            'product_id' => $used->id,
+            'product_code' => $used->code,
+            'product_name' => $used->name,
+            'game_id' => '1',
+            'server_id' => '1',
+            'sell_price' => 1500,
+            'cost_price' => 1000,
+            'payment_status' => Transaction::PAY_UNPAID,
+            'order_status' => Transaction::ORDER_PENDING,
+        ]);
+
+        $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/v1/backoffice/products/bulk-action', [
+                'action' => 'delete',
+                'product_ids' => [$used->id, $unused->id],
+            ])
+            ->assertOk()
+            ->assertJsonPath('affected', 1);
+
+        $this->assertModelExists($used);
+        $this->assertModelMissing($unused);
+    }
+
     public function test_sanctum_auth_and_role_permissions_on_v1_api(): void
     {
         $owner = User::factory()->create([
