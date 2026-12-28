@@ -308,10 +308,15 @@
             reload();
         }
     }
+    function regionLabel(region) {
+        if (region === 'Region belum diketahui') return 'Region belum terverifikasi';
+        if (region === 'Varian A (region belum diketahui)') return 'Varian A (region belum terverifikasi)';
+        return region;
+    }
     function renderRegions(regions) {
         const select = $('vpm-region');
         const selected = select.value;
-        select.replaceChildren(new Option('Semua region', ''), ...regions.map(region => new Option(region, region)));
+        select.replaceChildren(new Option('Semua region', ''), ...regions.map(region => new Option(regionLabel(region), region)));
         select.value = regions.includes(selected) ? selected : '';
     }
     function regionBadge(region) {
@@ -323,7 +328,7 @@
             ['Region belum diketahui', 'bg-slate-100 text-slate-700'],
         ]).get(region) || 'bg-indigo-100 text-indigo-900';
 
-        return `<div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs"><span class="font-medium text-slate-600">Region :</span><span class="rounded-full px-2 py-0.5 font-semibold ${color}">${esc(region)}</span></div>`;
+        return `<div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs"><span class="font-medium text-slate-600">Region :</span><span class="rounded-full px-2 py-0.5 font-semibold ${color}">${esc(regionLabel(region))}</span></div>`;
     }
     function renderMeta() {
         if (!(catalog.brands || []).some(item => item.name === selectedBrand)) {
