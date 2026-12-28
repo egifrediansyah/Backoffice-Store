@@ -343,6 +343,13 @@ class VipaymentCatalogManagerService
             return 'Indonesia (ID)';
         }
 
+        // Backoffice catalog override; not a supplier-confirmed fulfillment region.
+        if ($item['service_type'] === 'game'
+            && strcasecmp(trim($item['operator_name']), 'Ace Racer') === 0
+            && preg_match('/^ACE[0-9]+-S(?:17|48)$/iD', $item['provider_code']) === 1) {
+            return 'Indonesia (ID)';
+        }
+
         if ($isMobileLegends && (preg_match('/^Mobile Legends\s+A$/i', $item['jenis_name']) === 1
             || preg_match('/^MLA\d/i', $item['provider_code']) === 1)) {
             return 'Varian A (region belum diketahui)';

@@ -90,6 +90,52 @@ class VipaymentProductManagerTest extends TestCase
         $this->assertDatabaseCount('products', 0);
     }
 
+    public function test_ace_racer_catalog_region_override_is_scoped_to_s17_and_s48(): void
+    {
+        Http::preventStrayRequests();
+        Cache::put('vipayment_balance', ['ok' => true, 'balance' => 0]);
+        Cache::put('vipayment_account_level', 'Basic');
+        $baseItem = [
+            'service_type' => 'game',
+            'operator_id' => null,
+            'operator_name' => 'Ace Racer',
+            'jenis_name' => 'Ace Racer',
+            'name' => '60 + 5 Tokens',
+            'region' => 'ID',
+            'cost_price' => 1000,
+            'available' => true,
+        ];
+        Cache::put(VipaymentCatalogManagerService::SNAPSHOT_CACHE_KEY, [
+            'fetched_at' => now()->toIso8601String(),
+            'tier' => 'basic',
+            'items' => [
+                [...$baseItem, 'provider_code' => 'ACE60-S17'],
+                [...$baseItem, 'provider_code' => 'ACE250-S48'],
+                [...$baseItem, 'provider_code' => 'ACE680-S49'],
+                [...$baseItem, 'provider_code' => 'ACE680-S17', 'region' => 'PH'],
+                [...$baseItem, 'provider_code' => 'ACE90-S48', 'operator_name' => 'Other Game'],
+            ],
+        ]);
+        $owner = User::factory()->create();
+        $this->actingAs($owner)->getJson('/admin/products/vipayment/items?'.http_build_query([
+            'brand' => 'Ace Racer',
+            'catalog_region' => 'Indonesia (ID)',
+        ]))->assertOk()->assertJsonPath('filtered_keys', ['game:ACE60-S17', 'game:ACE250-S48']);
+
+        $url = '/api/v1/backoffice/products/vipayment';
+        $catalog = $this->withToken($owner->createToken('test')->plainTextToken)
+            ->getJson($url.'?include_catalog_regions=1')->assertOk()->json('catalog.items');
+        $byCode = collect($catalog)->keyBy('provider_code');
+        $this->assertSame('Indonesia (ID)', $byCode['ACE60-S17']['catalog_region']);
+        $this->assertSame('Indonesia (ID)', $byCode['ACE250-S48']['catalog_region']);
+        $this->assertSame('Region belum diketahui', $byCode['ACE680-S49']['catalog_region']);
+        $this->assertSame('Region belum diketahui', $byCode['ACE90-S48']['catalog_region']);
+        $this->assertSame('Filipina (PH)', $byCode['ACE680-S17']['catalog_region']);
+        $this->assertSame('PH', $byCode['ACE680-S17']['region']);
+        $this->getJson($url)->assertOk()->assertJsonMissingPath('catalog.items.0.catalog_region');
+        $this->assertDatabaseCount('products', 0);
+    }
+
     public function test_v1_opt_in_import_reviews_pricing_without_breaking_legacy_clients(): void
     {
         Http::preventStrayRequests();
