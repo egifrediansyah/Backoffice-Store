@@ -25,6 +25,7 @@ class BotFlowService
         private GeminiAssistantService $gemini,
         private AdminAlertService $adminAlert,
         private PaymentVerificationService $paymentVerification,
+        private FintarSandboxService $fintarSandbox,
     ) {}
 
     public function handleIncomingMessage(
@@ -32,6 +33,7 @@ class BotFlowService
         string $rawMessage,
         ?string $customerName = null,
         ?string $targetInvoiceNo = null,
+        bool $authenticatedGateway = false,
     ): void {
         $session = BotSession::query()->firstOrCreate(
             ['phone' => $phone],
@@ -69,6 +71,10 @@ class BotFlowService
         if (AppSetting::getValue('bot_maintenance_mode', '0') === '1' && ! $this->intent->isAdminIntent($lower)) {
             $this->reply($session->phone, $this->maintenanceMessage());
 
+            return;
+        }
+
+        if ($this->fintarSandbox->handleMessage($session->phone, $text, $authenticatedGateway)) {
             return;
         }
 
@@ -2010,12 +2016,6 @@ class BotFlowService
 
         if (! $target) {
             if ($mediaUrl !== null) {
-                $this->reply(
-                    $phone,
-                    "📎 Foto/bukti sudah kami terima dan diteruskan ke Admin untuk pengecekan ya kak 🙏\n"
-                    .'_(Ketik *menu* jika ingin membuat pesanan baru.)_'
-                );
-
                 $this->adminAlert->notify(
                     "📎 *FOTO / BUKTI MASUK DARI PEMBELI*\n"
                     ."WA Pembeli: {$phone}"

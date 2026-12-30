@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Jobs\SendWhatsappJob;
+use App\Models\AppSetting;
 use App\Models\BotSession;
 use App\Models\ChatLog;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -94,6 +96,38 @@ class BaileysGatewayTest extends TestCase
             'direction' => 'OUT',
             'external_message_id' => 'BAE-REPLY-1',
         ]);
+    }
+
+    public function test_unmatched_media_is_logged_and_alerts_admin_without_replying_to_senders(): void
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+        AppSetting::setMany(['admin_whatsapp_phones' => '628111111111']);
+
+        $firstSender = '628222222222';
+        $secondSender = '628333333333';
+        $sendMedia = function (string $id, string $phone): void {
+            $this->postJson('/api/webhooks/baileys', [
+                'id' => $id,
+                'from' => $phone,
+                'file' => 'baileys://media/'.$id,
+            ], ['X-Webhook-Secret' => 'wh-secret-test'])->assertOk();
+        };
+
+        $sendMedia('MEDIA-1', $firstSender);
+        $sendMedia('MEDIA-2', $firstSender);
+        $sendMedia('MEDIA-3', $secondSender);
+
+        Queue::assertNotPushed(SendWhatsappJob::class, fn ($job) => in_array($job->phone, [$firstSender, $secondSender], true));
+        Queue::assertPushed(SendWhatsappJob::class, 3);
+        $this->assertCount(3, Queue::pushed(SendWhatsappJob::class, fn ($job) => $job->phone === '628111111111'));
+        $this->assertDatabaseHas('chat_logs', [
+            'external_message_id' => 'MEDIA-2',
+            'direction' => 'IN',
+            'media_url' => 'baileys://media/MEDIA-2',
+        ]);
+
+        Http::assertNothingSent();
     }
 
     public function test_baileys_webhook_rejects_invalid_secret_and_ignores_group_or_from_me(): void

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\BaileysWebhookController;
+use App\Http\Controllers\Api\FintarSandboxWebhookController;
 use App\Http\Controllers\Api\QrisMutationWebhookController;
 use App\Http\Controllers\Api\StarSenderWebhookController;
 use App\Http\Controllers\Api\TripayCallbackController;
@@ -17,6 +18,7 @@ Route::prefix('webhooks')->group(function () {
     Route::post('/starsender', [StarSenderWebhookController::class, 'handle']);
     Route::post('/baileys', [BaileysWebhookController::class, 'handle']);
     Route::post('/tripay', [TripayCallbackController::class, 'handle']);
+    Route::post('/fintar-sandbox', FintarSandboxWebhookController::class);
     Route::post('/vipayment', [VipaymentCallbackController::class, 'handle']);
     Route::post('/qris-mutation', [QrisMutationWebhookController::class, 'handle']);
 });

@@ -125,6 +125,7 @@ class IncomingWhatsappService
                 $message,
                 is_string($customerName) ? $customerName : null,
                 $targetInvoiceNo,
+                authenticatedGateway: $expectedSecret !== '' && $source === config('services.whatsapp.driver', 'starsender'),
             );
         }
 

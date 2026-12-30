@@ -72,6 +72,13 @@ return [
         'mutation_secret' => env('QRIS_MUTATION_SECRET', ''),
     ],
 
+    'fintar_sandbox' => [
+        'enabled' => (bool) env('FINTAR_SANDBOX_ENABLED', false),
+        'api_key' => env('FINTAR_SANDBOX_API_KEY'),
+        'webhook_secret' => env('FINTAR_SANDBOX_WEBHOOK_SECRET'),
+        'phone' => env('FINTAR_SANDBOX_PHONE'),
+    ],
+
     'tripay' => [
         'base_url' => env('TRIPAY_SANDBOX', true)
             ? 'https://tripay.co.id/api-sandbox'
