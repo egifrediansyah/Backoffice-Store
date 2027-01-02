@@ -110,6 +110,11 @@ class TransactionController extends Controller
             'alternatives' => ProductResource::collection($alternatives),
         ] + ($request->user()?->hasPermission('transactions.action') ? [
             'refund_destination' => $transaction->refundDestination(),
+            'legacy_refund_destination' => $transaction->refundDestination() === null && $transaction->refundStatusForDisplay() !== null
+                ? (object) $transaction->legacyRefundDestinationFields()
+                : null,
+            'can_send_refund_instructions' => $this->canSendRefundInstructions($transaction),
+            'can_confirm_refund' => $transaction->refundDestination() !== null && $transaction->canRequestFullRefund(),
         ] : []))->header('Cache-Control', 'private, no-store');
     }
 
@@ -206,8 +211,8 @@ class TransactionController extends Controller
                 return 'Hanya transaksi PAID yang belum sukses yang bisa di-retry ke VIPayment.';
             }
 
-            if ($trx->refundDestination() !== null) {
-                return 'Pesanan tidak dapat diproses ulang karena tujuan refund sudah tercatat.';
+            if ($trx->refundDestination() !== null || $trx->hasLegacyRefundRequest()) {
+                return 'Pesanan tidak dapat diproses ulang karena pembeli telah meminta refund.';
             }
 
             $trx->update([
@@ -264,6 +269,22 @@ class TransactionController extends Controller
             'message' => $result['message'],
             'data' => new TransactionResource($transaction->fresh('product:id,operator_name')),
         ], $result['ok'] ? 200 : 422);
+    }
+
+    public function sendRefundInstructions(Transaction $transaction, VipaymentStatusSyncService $statusSync): JsonResponse
+    {
+        if (! $statusSync->dispatchFailureNotification($transaction, 'ADMIN', legacyRefundOnly: true)) {
+            return response()->json(['ok' => false, 'message' => 'Petunjuk hanya tersedia untuk refund penuh dengan catatan lama tanpa tujuan terverifikasi.'], 422);
+        }
+
+        return response()->json(['ok' => true, 'message' => 'Petunjuk refund diantrekan ke WhatsApp.']);
+    }
+
+    private function canSendRefundInstructions(Transaction $transaction): bool
+    {
+        return $transaction->refundDestination() === null
+            && $transaction->hasLegacyRefundRequest()
+            && $transaction->canRequestFullRefund();
     }
 
     public function markRefunded(Transaction $transaction, TransactionRefundService $refundService): JsonResponse

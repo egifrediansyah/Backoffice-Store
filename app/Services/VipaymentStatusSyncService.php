@@ -490,24 +490,25 @@ class VipaymentStatusSyncService
         );
     }
 
-    public function dispatchFailureNotification(Transaction $trx, string $senderType = 'BOT'): void
+    public function dispatchFailureNotification(Transaction $trx, string $senderType = 'BOT', bool $legacyRefundOnly = false): bool
     {
         $trx = $trx->fresh();
         if (! $trx || $trx->payment_status !== Transaction::PAY_PAID || $trx->order_status !== Transaction::ORDER_FAILED
-            || $trx->refundDestination() !== null) {
-            return;
+            || $trx->refundDestination() !== null
+            || ($legacyRefundOnly && (! $trx->hasLegacyRefundRequest() || ! $trx->canRequestFullRefund()))) {
+            return false;
         }
 
         if (! $trx->canRequestFullRefund()) {
             SendWhatsappJob::dispatch($trx->customer_phone, "Pesanan *{$trx->invoice_no}* memerlukan pengecekan per unit. Ketik *admin* untuk bantuan.", null, $senderType);
             $this->adminAlert->notify("Pesanan *{$trx->invoice_no}* gagal dan memerlukan pengecekan status per unit di Backoffice.");
 
-            return;
+            return true;
         }
 
         $accountLabel = $trx->formattedAccountLabel();
         $total = number_format($trx->sell_price, 0, ',', '.');
-        $rawReason = trim((string) ($trx->fail_reason ?? 'Kendala supplier'));
+        $rawReason = $trx->failureReasonForDisplay() ?? 'Kendala supplier';
         $isCrossBorder = stripos($rawReason, 'CROSS_BORDER') !== false || stripos($rawReason, 'region') !== false;
         $isDoubleDiamondLimit = stripos($rawReason, 'DOUBLE_DIAMOND_LIMIT') !== false;
         $isFirstTopUp = $this->isFirstTopUpTransaction($trx);
@@ -518,9 +519,9 @@ class VipaymentStatusSyncService
         };
 
         $isRegularDiamondAlternative = $isFirstTopUp && ! $isCrossBorder;
-        $alternative = $isRegularDiamondAlternative
+        $alternative = $trx->hasLegacyRefundRequest() ? null : ($isRegularDiamondAlternative
             ? $this->findRegularDiamondEquivalent($trx)
-            : $this->findGlobalEquivalentProduct($trx);
+            : $this->findGlobalEquivalentProduct($trx));
         $separator = '━━━━━━━━━━━━━━━━━━';
         $accountId = Transaction::formatAccountLabel($trx->game_id, $trx->server_id);
         $storeName = AppSetting::getValue('store_name', (string) config('app.name', 'MYSTRÉ Store'));
@@ -591,6 +592,8 @@ class VipaymentStatusSyncService
             ."Akun: {$accountLabel}\n"
             ."Kendala: {$reasonText}"
         );
+
+        return true;
     }
 
     public function findGlobalEquivalentProduct(Transaction $trx): ?Product
@@ -721,7 +724,7 @@ class VipaymentStatusSyncService
                 return null;
             }
 
-            if ($trx->refundDestination() !== null) {
+            if ($trx->refundDestination() !== null || $trx->hasLegacyRefundRequest()) {
                 return null;
             }
 

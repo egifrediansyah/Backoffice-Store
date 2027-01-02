@@ -197,6 +197,51 @@ class Transaction extends Model
         return $summary;
     }
 
+    private const LegacyRefundMarker = '/\s*\|?\s*pembeli\s+minta\s+refund\b/iu';
+
+    public function hasLegacyRefundRequest(): bool
+    {
+        return preg_match(self::LegacyRefundMarker, (string) $this->fail_reason) === 1;
+    }
+
+    public function failureReasonForDisplay(): ?string
+    {
+        $reason = trim(preg_split(self::LegacyRefundMarker, (string) $this->fail_reason, 2)[0]);
+
+        return $reason !== '' ? $reason : null;
+    }
+
+    /** @return array<string, string> */
+    public function legacyRefundDestinationFields(): array
+    {
+        $parts = preg_split(self::LegacyRefundMarker, (string) $this->fail_reason, 2);
+        $note = ltrim($parts[1] ?? '', " \t\n\r:");
+
+        if ($note === '') {
+            return [];
+        }
+
+        if (preg_match('/\A(.+?)\s+(\d+)\s+a\.?\s*n\.?\s*[:.]?\s*(.+)\z/iu', trim($note), $matches) === 1) {
+            return ['Bank / E-Wallet' => $matches[1], 'Nomor rekening / HP' => $matches[2], 'Nama pemilik' => $matches[3]];
+        }
+
+        return ['Catatan tujuan dari pembeli' => $note];
+    }
+
+    public function refundStatusForDisplay(): ?string
+    {
+        if ($this->payment_status === self::PAY_REFUNDED) {
+            return 'Refund selesai';
+        }
+
+        if ($this->payment_status === self::PAY_PAID && $this->order_status === self::ORDER_FAILED
+            && ($this->hasLegacyRefundRequest() || $this->refundDestination() !== null)) {
+            return 'Pembeli meminta pengembalian dana. Belum tercatat sebagai selesai.';
+        }
+
+        return null;
+    }
+
     /**
      * Build a human-readable operational diagnosis for operator transaction tracking.
      *
@@ -211,14 +256,14 @@ class Transaction extends Model
      */
     public function diagnosis(): array
     {
-        $rawReason = trim((string) ($this->fail_reason ?? ''));
-        $rawForDisplay = $rawReason !== '' ? $rawReason : null;
+        $rawForDisplay = $this->failureReasonForDisplay();
+        $rawReason = $rawForDisplay ?? '';
 
         if ($this->payment_status === self::PAY_REFUNDED) {
             return [
                 'level' => 'warning',
-                'title' => 'Dana Sudah Di-refund',
-                'detail' => $rawReason !== '' ? $rawReason : 'Pembayaran telah dikembalikan ke pembeli (profit Rp 0).',
+                'title' => 'Transaksi Ditutup',
+                'detail' => 'Pembayaran telah dikembalikan ke pembeli.',
                 'recommendation' => null,
                 'raw_reason' => $rawForDisplay,
                 'stage' => 3,
@@ -303,12 +348,12 @@ class Transaction extends Model
 
         $reasonLower = mb_strtolower($rawReason);
 
-        if (str_contains($reasonLower, 'pembeli minta refund')) {
+        if (str_contains($reasonLower, 'purchase limit')) {
             return [
                 'level' => 'danger',
-                'title' => 'Pembeli Mengajukan Refund',
-                'detail' => 'Pembeli memilih opsi refund dan telah mengirimkan data rekening/e-wallet tujuan.',
-                'recommendation' => 'Transfer dana ke tujuan pembeli lalu klik Tandai Refund.',
+                'title' => 'Top-up ditolak penyedia',
+                'detail' => 'Penyedia melaporkan batas pembelian tercapai, tetapi tidak menyebutkan jenis batasnya.',
+                'recommendation' => null,
                 'raw_reason' => $rawForDisplay,
                 'stage' => 2,
             ];

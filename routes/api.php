@@ -46,6 +46,7 @@ Route::prefix('v1/backoffice')->name('api.v1.backoffice.')->group(function () {
             Route::post('/transactions/{transaction}/check-status', [TransactionController::class, 'checkStatus'])->name('transactions.check-status');
             Route::post('/transactions/{transaction}/retry', [TransactionController::class, 'retry'])->name('transactions.retry');
             Route::post('/transactions/{transaction}/switch-retry', [TransactionController::class, 'switchAndRetry'])->name('transactions.switch-retry');
+            Route::post('/transactions/{transaction}/refund-instructions', [TransactionController::class, 'sendRefundInstructions'])->name('transactions.refund-instructions');
             Route::post('/transactions/{transaction}/refund', [TransactionController::class, 'markRefunded'])->name('transactions.refund');
             Route::post('/transactions/{transaction}/resend', [TransactionController::class, 'resendReceipt'])->name('transactions.resend');
         });

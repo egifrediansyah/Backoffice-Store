@@ -55,6 +55,7 @@ class ProductController extends Controller
             'games' => $games,
             'regions' => $regions,
             'categories' => $categories,
+            'can_edit_product_classification' => true,
             'remote_operators' => $syncService->availableRemoteOperators(),
             'meta' => [
                 'current_page' => $products->currentPage(),
@@ -123,6 +124,11 @@ class ProductController extends Controller
         $data = $request->validate([
             'provider_code' => ['sometimes', 'string', 'max:64'],
             'name' => ['sometimes', 'string', 'max:255'],
+            'category' => ['sometimes', 'required', 'string', 'max:32', Rule::in([
+                ...array_keys(Product::CATEGORY_LABELS),
+                ...Product::query()->distinct()->pluck('category')->all(),
+            ])],
+            'region' => ['sometimes', 'required', 'string', 'max:16', 'alpha_num:ascii'],
             'sell_price' => ['sometimes', 'integer', 'min:0'],
             'is_active' => ['sometimes', 'boolean'],
             'show_in_bot' => ['sometimes', 'boolean'],
@@ -133,11 +139,17 @@ class ProductController extends Controller
 
         $nameChanged = isset($data['name']) && trim($data['name']) !== trim((string) $product->name);
         $priceChanged = isset($data['sell_price']) && (int) $data['sell_price'] !== (int) $product->sell_price;
+        $oldCategory = $product->category;
+        $oldRegion = $product->region;
+        $category = $data['category'] ?? $oldCategory;
+        $region = isset($data['region']) ? strtoupper($data['region']) : $oldRegion;
 
         $product->update([
             'provider_code' => $data['provider_code'] ?? $product->provider_code,
             'name' => $data['name'] ?? $product->name,
             'has_custom_name' => $nameChanged ? true : (bool) $product->has_custom_name,
+            ...($category !== $oldCategory ? ['category' => $category, 'has_custom_category' => true] : []),
+            ...($region !== $oldRegion ? ['region' => $region, 'has_custom_region' => true] : []),
             'sell_price' => $data['sell_price'] ?? $product->sell_price,
             'has_manual_price' => $priceChanged ? true : (bool) $product->has_manual_price,
             ...($priceChanged ? ['markup_percent' => null, 'markup_rounding' => null] : []),
@@ -152,6 +164,7 @@ class ProductController extends Controller
             "Memperbarui produk {$product->code} via API",
             'Product',
             $product->code,
+            ['old_category' => $oldCategory, 'new_category' => $category, 'old_region' => $oldRegion, 'new_region' => $region],
         );
 
         return response()->json([

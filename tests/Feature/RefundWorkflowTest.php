@@ -81,11 +81,14 @@ class RefundWorkflowTest extends TestCase
         $refund = route('api.v1.backoffice.transactions.refund', $transaction);
 
         $this->actingAs($owner)->from($web)->post(route('admin.transactions.refund', $transaction))->assertRedirect($web)->assertSessionHas('error');
-        $this->actingAs($owner, 'sanctum')->postJson($refund)->assertUnprocessable();
+        $this->actingAs($owner, 'sanctum')->getJson($api)->assertOk()->assertJsonPath('can_confirm_refund', false);
+        $this->postJson($refund)->assertUnprocessable();
         Queue::assertNothingPushed();
 
         $transaction->update(['refund_destination' => self::Destination]);
-        $this->getJson($api)->assertOk()->assertJsonPath('refund_destination.account_number', '081234567890');
+        $this->getJson($api)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertJsonPath('refund_destination.account_number', '081234567890')
+            ->assertJsonPath('can_confirm_refund', true);
         $this->getJson(route('api.v1.backoffice.transactions.index'))->assertOk()->assertDontSee('081234567890');
         $this->postJson(route('api.v1.backoffice.transactions.retry', $transaction))->assertUnprocessable();
         Queue::assertNotPushed(ProcessVipaymentOrderJob::class);
@@ -94,12 +97,13 @@ class RefundWorkflowTest extends TestCase
         Http::assertNothingSent();
 
         $this->actingAs($viewer, 'web')->get($web)->assertOk()->assertDontSee('081234567890');
-        $this->actingAs($viewer, 'sanctum')->getJson($api)->assertOk()->assertJsonMissingPath('refund_destination');
+        $this->actingAs($viewer, 'sanctum')->getJson($api)->assertOk()->assertJsonMissingPath('refund_destination')->assertJsonMissingPath('can_confirm_refund');
         $this->postJson($refund)->assertForbidden();
         $this->actingAs($owner, 'web')->get($web)->assertOk()->assertSee('081234567890')->assertSee('Konfirmasi Transfer Refund');
 
         $this->from($web)->post(route('admin.transactions.refund', $transaction))->assertRedirect($web)->assertSessionHas('success');
         $this->actingAs($owner, 'sanctum')->postJson($refund)->assertUnprocessable();
+        $this->getJson($api)->assertOk()->assertJsonPath('can_confirm_refund', false);
         $transaction->refresh();
         $this->assertSame(Transaction::PAY_REFUNDED, $transaction->payment_status);
         $this->assertNotNull($transaction->refunded_at);
@@ -130,9 +134,57 @@ class RefundWorkflowTest extends TestCase
         ]);
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_OWNER]), 'sanctum')
-            ->postJson(route('api.v1.backoffice.transactions.refund', $transaction))->assertUnprocessable();
+            ->getJson(route('api.v1.backoffice.transactions.show', $transaction))
+            ->assertOk()->assertJsonPath('can_confirm_refund', false);
+        $this->postJson(route('api.v1.backoffice.transactions.refund', $transaction))->assertUnprocessable();
         $this->assertSame(Transaction::PAY_PAID, $transaction->fresh()->payment_status);
         Queue::assertNothingPushed();
+    }
+
+    public function test_legacy_refund_instructions_are_safe_and_permission_gated_in_v1(): void
+    {
+        Http::fake();
+        $transaction = $this->failedTransaction('LEGACY');
+        $transaction->update(['fail_reason' => 'Purchase limit | pembeli minta refund: BANK UJI 0000000000 a.n. Fixture']);
+        $detail = route('api.v1.backoffice.transactions.show', $transaction);
+        $instructions = route('api.v1.backoffice.transactions.refund-instructions', $transaction);
+        $viewer = User::factory()->create(['role' => User::ROLE_CS, 'permissions' => ['transactions.view']]);
+        $owner = User::factory()->create(['role' => User::ROLE_OWNER]);
+
+        $this->actingAs($viewer, 'sanctum')->getJson($detail)->assertOk()
+            ->assertJsonPath('data.fail_reason', 'Purchase limit')
+            ->assertJsonPath('data.has_legacy_refund_request', true)
+            ->assertJsonMissingPath('legacy_refund_destination')
+            ->assertJsonMissingPath('can_send_refund_instructions')
+            ->assertDontSee('0000000000');
+        $this->postJson($instructions)->assertForbidden();
+
+        $this->actingAs($owner, 'sanctum')->getJson(route('api.v1.backoffice.transactions.index'))->assertOk()
+            ->assertJsonPath('data.0.fail_reason', 'Purchase limit')
+            ->assertJsonPath('data.0.refund_status_label', 'Pembeli meminta pengembalian dana. Belum tercatat sebagai selesai.')
+            ->assertDontSee('0000000000');
+        $this->getJson($detail)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertJsonPath('can_send_refund_instructions', true)->assertJsonPath('can_confirm_refund', false)
+            ->assertJsonPath('legacy_refund_destination.Nomor rekening / HP', '0000000000');
+        $this->postJson(route('api.v1.backoffice.transactions.retry', $transaction))->assertUnprocessable();
+        $this->postJson(route('api.v1.backoffice.transactions.switch-retry', $transaction), ['product_id' => $transaction->product_id])->assertUnprocessable();
+        $this->postJson(route('api.v1.backoffice.transactions.refund', $transaction))->assertUnprocessable();
+        $web = route('admin.transactions.show', $transaction);
+        $this->actingAs($owner, 'web')->from($web)->post(route('admin.transactions.retry', $transaction))
+            ->assertRedirect($web)->assertSessionHas('error');
+        $this->assertTrue($transaction->fresh()->hasLegacyRefundRequest());
+        $this->actingAs($owner, 'sanctum');
+        (new ProcessVipaymentOrderJob($transaction->id))->handle(app(VipaymentService::class), app(VipaymentStatusSyncService::class));
+        Http::assertNothingSent();
+        Queue::assertNothingPushed();
+
+        $this->postJson($instructions)->assertOk();
+        Queue::assertPushed(SendWhatsappJob::class, fn (SendWhatsappJob $job): bool => $job->phone === $transaction->customer_phone
+            && $job->senderType === 'ADMIN' && str_contains($job->message, 'Refund 100%')
+            && ! str_contains($job->message, '0000000000'));
+        $transaction->update(['refund_destination' => self::Destination]);
+        $this->postJson($instructions)->assertUnprocessable();
+        $this->assertSame(Transaction::PAY_PAID, $transaction->fresh()->payment_status);
     }
 
     private function failedTransaction(string $suffix): Transaction

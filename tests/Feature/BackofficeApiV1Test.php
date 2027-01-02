@@ -130,6 +130,45 @@ class BackofficeApiV1Test extends TestCase
             ->assertOk();
     }
 
+    public function test_product_classification_updates_preserve_pricing_and_legacy_clients(): void
+    {
+        $product = Product::query()->create([
+            'code' => 'CLASSIFICATION-TEST',
+            'provider_code' => 'CLASSIFICATION-TEST',
+            'name' => 'Fixture product',
+            'category' => 'diamond',
+            'region' => 'ID',
+            'cost_price' => 1000,
+            'sell_price' => 1500,
+            'markup_percent' => 50,
+        ]);
+        $url = route('api.v1.backoffice.products.update', $product);
+        $viewer = User::factory()->withRole(User::ROLE_OPERATOR, ['products.view'])->create();
+        $this->actingAs($viewer, 'sanctum')->getJson(route('api.v1.backoffice.products.index'))
+            ->assertOk()->assertJsonPath('can_edit_product_classification', true);
+        $this->putJson($url, ['category' => 'membership'])->assertForbidden();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_OWNER]), 'sanctum');
+        $this->putJson($url, ['category' => 'diamond', 'region' => 'id'])->assertOk();
+        $this->assertFalse($product->fresh()->has_custom_category);
+        $this->assertFalse($product->fresh()->has_custom_region);
+
+        $this->putJson($url, ['category' => 'membership', 'region' => 'my'])
+            ->assertOk()->assertJsonPath('data.category', 'membership')->assertJsonPath('data.region', 'MY');
+        $this->putJson($url, ['category' => 'unknown-category', 'region' => 'not-valid'])
+            ->assertUnprocessable()->assertJsonValidationErrors(['category', 'region']);
+        $this->putJson($url, ['show_in_bot' => false])->assertOk();
+
+        $product->refresh();
+        $this->assertSame('membership', $product->category);
+        $this->assertSame('MY', $product->region);
+        $this->assertTrue($product->has_custom_category);
+        $this->assertTrue($product->has_custom_region);
+        $this->assertSame(1500, $product->sell_price);
+        $this->assertEquals(50, $product->markup_percent);
+        $this->assertFalse($product->has_manual_price);
+    }
+
     public function test_v1_transactions_inbox_and_products_resources(): void
     {
         Queue::fake();

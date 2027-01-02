@@ -186,8 +186,8 @@ class TransactionController extends Controller
                 return 'Hanya transaksi yang sudah PAID yang bisa di-retry ke VIPayment.';
             }
 
-            if ($trx->refundDestination() !== null) {
-                return 'Pesanan tidak dapat diproses ulang karena tujuan refund sudah tercatat.';
+            if ($trx->refundDestination() !== null || $trx->hasLegacyRefundRequest()) {
+                return 'Pesanan tidak dapat diproses ulang karena permintaan refund sudah tercatat.';
             }
 
             if ($trx->order_status === Transaction::ORDER_SUCCESS) {
