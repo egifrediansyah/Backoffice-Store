@@ -379,7 +379,7 @@ class ManagementController extends Controller
                     'title' => $isFailed
                         ? "Order Gagal: {$trx->invoice_no}"
                         : "Order Masih Proses: {$trx->invoice_no}",
-                    'subtitle' => "{$trx->product_name} · ".($trx->fail_reason ?: $trx->formattedAccountLabel()),
+                    'subtitle' => "{$trx->product_name} · ".($trx->failureReasonForDisplay() ?? $trx->formattedAccountLabel()),
                     'target' => 'transaction',
                     'target_id' => $trx->id,
                     'created_at' => $trx->updated_at?->toIso8601String(),

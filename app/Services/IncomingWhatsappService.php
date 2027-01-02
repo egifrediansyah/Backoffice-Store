@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
 
 class IncomingWhatsappService
 {
-    public function __construct(private BotFlowService $botFlow) {}
+    public function __construct(private BotFlowService $botFlow, private BotIntentParser $intent) {}
 
     public function handleWebhook(
         Request $request,
@@ -46,7 +46,8 @@ class IncomingWhatsappService
         $targetInvoiceNo = $this->extractTargetInvoice($message, $quotedMessage);
 
         $isRefundDestinationMessage = ! $fromMe && ! $isGroup
-            && ((substr_count($message, '|') >= 2 && preg_match('/\|\s*\+?[0-9][0-9 .-]*\s*\|/', $message) === 1)
+            && ($this->intent->parseRefundDestination($message) !== null
+                || (substr_count($message, '|') >= 2 && preg_match('/\|\s*\+?[0-9][0-9 .-]*\s*\|/', $message) === 1)
                 || preg_match('/\h\+?[0-9][0-9 .-]{5,}\h+a\.n\.?(?=\h|\s*\z)/iu', $message) === 1);
         $loggedMessage = $isRefundDestinationMessage ? '[Data tujuan refund disembunyikan]' : $message;
         $loggedPayload = $isRefundDestinationMessage ? ['message' => $loggedMessage] : $payload;

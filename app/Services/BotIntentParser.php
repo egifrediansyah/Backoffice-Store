@@ -37,6 +37,31 @@ class BotIntentParser
         return trim((string) $collapsed, " \t\n\r\0\x0B?!.,");
     }
 
+    /** @return array{provider: string, account_number: string, account_holder: string}|null */
+    public function parseRefundDestination(string $text): ?array
+    {
+        $parts = array_map('trim', explode('|', $text));
+        if (count($parts) === 3) {
+            [$provider, $accountNumber, $accountHolder] = $parts;
+        } elseif (preg_match('/\A(.+?)\h+([0-9]{6,20})\h+(?:a\.?\h*n\.?|atas\h+nama)\h+(.+)\z/iu', trim($text), $matches) === 1
+            || preg_match('/\A(GoPay|DANA|OVO|ShopeePay|LinkAja|BCA|BRI|BNI|BSI|Mandiri|CIMB Niaga|SeaBank|Jago)\h+([0-9]{6,20})\h+(.+)\z/iu', trim($text), $matches) === 1) {
+            [, $provider, $accountNumber, $accountHolder] = $matches;
+        } else {
+            return null;
+        }
+
+        if (! preg_match("/\A[\p{L}\p{N} .&'()-]{1,60}\z/u", $provider)
+            || ! preg_match('/\p{L}/u', $provider)
+            || ! preg_match('/\A\d{6,20}\z/', $accountNumber)
+            || ! preg_match("/\A[\p{L}\p{M} .’'(),-]{1,100}\z/u", $accountHolder)
+            || ! preg_match('/\p{L}/u', $accountHolder)
+            || preg_match('/\A(?:a\.?\h*n\.?|atas\h+nama)\z/iu', $accountHolder) === 1) {
+            return null;
+        }
+
+        return ['provider' => $provider, 'account_number' => $accountNumber, 'account_holder' => $accountHolder];
+    }
+
     /**
      * Parse Mobile Legends User ID & Server ID from flexible human messages.
      *

@@ -3,7 +3,8 @@
     $isExpiredOrUnpaid = ! in_array($trx->payment_status, ['PAID', 'REFUNDED'], true);
     $showDetailLink = $showDetailLink ?? true;
     $canAct = auth()->user()?->hasPermission('transactions.action');
-    $hasRefundDestination = $canAct && $trx->refundDestination() !== null;
+    $destination = $canAct ? $trx->refundDestination() : null;
+    $hasRefundDestination = $destination !== null;
     $hasLegacyRefundRequest = $needsAction && $trx->hasLegacyRefundRequest();
 @endphp
 
@@ -31,12 +32,36 @@
         </form>
     @endif
 
+    @if($hasRefundDestination && (! $showDetailLink || $needsAction || $trx->payment_status === 'REFUNDED'))
+        <div class="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900 space-y-2">
+            <h4 class="flex items-center gap-2 font-semibold text-indigo-950">
+                <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700" aria-hidden="true">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                        <path d="M20 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2m0 0a2 2 0 0 0 2 2h13a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6m17 6h-5a2 2 0 0 0 0 4h5m-5-2h.01" />
+                    </svg>
+                </span>
+                <span>Tujuan refund (catatan pembeli)</span>
+            </h4>
+            <dl class="space-y-1.5 rounded-lg border border-indigo-100 bg-white/80 px-2.5 py-2 text-indigo-950">
+                <div><dt class="inline font-medium text-indigo-700">Bank / E-Wallet:</dt> <dd class="inline break-words font-semibold">{{ $destination['provider'] }}</dd></div>
+                <div><dt class="inline font-medium text-indigo-700">Nomor Rekening / HP:</dt> <dd class="inline break-all font-mono font-semibold">{{ $destination['account_number'] }}</dd></div>
+                <div><dt class="inline font-medium text-indigo-700">Nama Pemilik:</dt> <dd class="inline break-words font-semibold">{{ $destination['account_holder'] }}</dd></div>
+                <div class="border-t border-indigo-100 pt-1.5"><dt class="inline font-medium text-indigo-700">Nominal:</dt> <dd class="inline font-bold">Rp{{ number_format($trx->sell_price, 0, ',', '.') }}</dd></div>
+            </dl>
+            @if(! $showDetailLink && $trx->canRequestFullRefund())
+                <p>Verifikasi status terakhir di supplier dan nama penerima di aplikasi bank sebelum transfer. Klik Konfirmasi Transfer Refund hanya setelah transfer berhasil.</p>
+            @elseif(! $showDetailLink && $trx->payment_status !== 'REFUNDED')
+                <p>Jangan transfer: transaksi tidak memenuhi syarat refund penuh.</p>
+            @endif
+        </div>
+    @endif
+
     @if($needsAction && $hasRefundDestination)
         <div class="p-2.5 rounded-xl border border-rose-200 bg-rose-50 space-y-2 text-xs text-rose-800">
             @if($trx->canRequestFullRefund())
                 <p class="font-semibold">Tujuan refund tercatat · Menunggu transfer manual</p>
                 @if($showDetailLink)
-                    <a href="{{ route('admin.transactions.show', $trx) }}" class="font-semibold underline">Buka detail untuk memverifikasi tujuan dan nominal</a>
+                    <a href="{{ route('admin.transactions.show', $trx) }}" class="font-semibold underline">Buka detail untuk verifikasi refund</a>
                 @else
                     <form method="POST" action="{{ route('admin.transactions.refund', $trx) }}" onsubmit="return confirm('Sudah transfer penuh ke tujuan tertera? Konfirmasi akan mencatat refund dan mengantrekan notifikasi WhatsApp.')">
                         @csrf
@@ -94,7 +119,11 @@
                 </form>
             @endif
 
-            <p class="text-[11px] text-slate-600">{{ $trx->canRequestFullRefund() ? 'Refund: menunggu data tujuan dari pembeli.' : 'Refund penuh tidak tersedia; periksa status unit di supplier.' }}</p>
+            @if($trx->canRequestFullRefund())
+                <p class="text-[11px] text-slate-600">Catatan rekening pembeli belum tersedia. Kirim opsi WhatsApp agar pembeli dapat mengisi tujuan refund.</p>
+            @else
+                <p class="text-[11px] text-slate-600">Refund penuh tidak tersedia; periksa status unit di supplier.</p>
+            @endif
             <form method="POST" action="{{ route('admin.transactions.send-failure-options', $trx) }}">
                 @csrf
                 <button class="w-full px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold">{{ $isFtFail ? 'Tanya Pembeli (WA)' : 'Kirim Opsi WA' }}</button>

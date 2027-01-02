@@ -211,6 +211,17 @@ class Transaction extends Model
         return $reason !== '' ? $reason : null;
     }
 
+    public function supplierFailureReasonWithLegacyRefund(?string $reason): ?string
+    {
+        if (preg_match(self::LegacyRefundMarker, (string) $this->fail_reason, $matches, PREG_OFFSET_CAPTURE) !== 1) {
+            return $reason;
+        }
+
+        $legacyNote = ltrim(substr((string) $this->fail_reason, $matches[0][1]), " \t\n\r|");
+
+        return $reason === null || trim($reason) === '' ? $legacyNote : $reason.' | '.$legacyNote;
+    }
+
     /** @return array<string, string> */
     public function legacyRefundDestinationFields(): array
     {

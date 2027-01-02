@@ -116,6 +116,23 @@ class RefundWorkflowTest extends TestCase
         $this->assertStringNotContainsString('081234567890', json_encode(WebhookLog::query()->latest('id')->firstOrFail()->payload));
     }
 
+    public function test_bot_records_refund_destination_without_account_holder_marker(): void
+    {
+        $transaction = $this->failedTransaction('GOPAY');
+        $phone = $transaction->customer_phone;
+        app(VipaymentStatusSyncService::class)->dispatchFailureNotification($transaction);
+        $this->sendMessage($phone, '2');
+        $this->sendMessage($phone, 'GoPay 6281234567890 Budi');
+
+        $this->assertSame([
+            'provider' => 'GoPay',
+            'account_number' => '6281234567890',
+            'account_holder' => 'Budi',
+        ], $transaction->fresh()->refundDestination());
+        $this->assertSame('[Data tujuan refund disembunyikan]', ChatLog::query()->latest('id')->firstOrFail()->message);
+        $this->assertStringNotContainsString('6281234567890', json_encode(WebhookLog::query()->latest('id')->firstOrFail()->payload));
+    }
+
     public function test_backoffice_requires_destination_and_exposes_it_only_to_authorized_operators(): void
     {
         AppSetting::setMany(['store_name' => 'Toko Uji Refund']);
@@ -126,7 +143,9 @@ class RefundWorkflowTest extends TestCase
         $api = route('api.v1.backoffice.transactions.show', $transaction);
         $refund = route('api.v1.backoffice.transactions.refund', $transaction);
 
-        $this->actingAs($owner)->from($web)->post(route('admin.transactions.refund', $transaction))->assertRedirect($web)->assertSessionHas('error');
+        $this->actingAs($owner)->get(route('admin.transactions.index'))->assertOk()
+            ->assertSee('Catatan rekening pembeli belum tersedia.');
+        $this->from($web)->post(route('admin.transactions.refund', $transaction))->assertRedirect($web)->assertSessionHas('error');
         $this->actingAs($owner, 'sanctum')->getJson($api)->assertOk()->assertJsonPath('can_confirm_refund', false);
         $this->postJson($refund)->assertUnprocessable();
         Queue::assertNothingPushed();
@@ -143,12 +162,14 @@ class RefundWorkflowTest extends TestCase
         Http::assertNothingSent();
 
         $this->actingAs($viewer, 'web')->get($web)->assertOk()->assertDontSee('081234567890');
+        $this->get(route('admin.transactions.index'))->assertOk()->assertDontSee('081234567890');
         $this->actingAs($viewer, 'sanctum')->getJson($api)->assertOk()->assertJsonMissingPath('refund_destination')->assertJsonMissingPath('can_confirm_refund');
         $this->postJson($refund)->assertForbidden();
         $this->actingAs($owner, 'web')->get($web)->assertOk()->assertSee('081234567890')
             ->assertSee('Pembeli meminta pengembalian dana. Belum tercatat sebagai selesai.')->assertSee('Konfirmasi Transfer Refund');
         $this->get(route('admin.transactions.index'))->assertOk()->assertSee('Pembeli meminta pengembalian dana. Belum tercatat sebagai selesai.')
-            ->assertDontSee('081234567890');
+            ->assertSeeInOrder(['Tujuan refund (catatan pembeli)', 'DANA', '081234567890', 'Budi'])
+            ->assertDontSee('Catatan rekening pembeli belum tersedia.');
 
         $this->from($web)->post(route('admin.transactions.refund', $transaction))->assertRedirect($web)->assertSessionHas('success');
         $this->actingAs($owner, 'sanctum')->postJson($refund)->assertUnprocessable();
@@ -232,6 +253,26 @@ class RefundWorkflowTest extends TestCase
             ->assertSee('Refund selesai')->assertSee('Dikonfirmasi:')->assertSee('Purchase Limit')
             ->assertDontSee('Belum tercatat sebagai selesai')->assertSee('9988776655')
             ->assertDontSee('Kirim Petunjuk Refund via WhatsApp');
+    }
+
+    public function test_vipayment_status_updates_do_not_erase_the_legacy_refund_note(): void
+    {
+        $transaction = $this->failedTransaction('LEGACY-SYNC');
+        $transaction->update([
+            'supplier_trx_id' => 'SUPPLIER-LEGACY-SYNC',
+            'fail_reason' => 'Purchase Limit | Pembeli minta refund: BCA 9988776655 a.n. Pemilik Lama',
+        ]);
+        $sync = app(VipaymentStatusSyncService::class);
+        $sync->applySupplierStatus('SUPPLIER-LEGACY-SYNC', 'failed', 'Purchase Limit');
+        $sync->applySupplierStatus('SUPPLIER-LEGACY-SYNC', 'failed', 'Purchase Limit (terbaru)');
+
+        $transaction->refresh();
+        $this->assertSame('Purchase Limit (terbaru)', $transaction->failureReasonForDisplay());
+        $this->assertSame('9988776655', $transaction->legacyRefundDestinationFields()['Nomor rekening / HP']);
+
+        $owner = User::factory()->create(['role' => User::ROLE_OWNER]);
+        $this->actingAs($owner)->get(route('admin.transactions.index', ['tab' => 'needs_action']))->assertOk()
+            ->assertSee('Purchase Limit (terbaru)')->assertSee('9988776655');
     }
 
     public function test_partial_success_cannot_be_confirmed_as_a_full_refund(): void

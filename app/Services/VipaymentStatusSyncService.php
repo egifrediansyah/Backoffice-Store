@@ -131,7 +131,7 @@ class VipaymentStatusSyncService
                     $trx->net_profit = $trx->recalculateProfit();
                 }
                 $trx->completed_at = now();
-                $trx->fail_reason = null;
+                $trx->fail_reason = $trx->supplierFailureReasonWithLegacyRefund(null);
                 $trx->save();
 
                 return ['found' => true, 'notify' => 'SUCCESS', 'trx' => $trx];
@@ -143,7 +143,7 @@ class VipaymentStatusSyncService
                 $trx->update([
                     'order_status' => Transaction::ORDER_FAILED,
                     'supplier_trx_id' => $cleanTrxId !== '' ? $cleanTrxId : $trx->supplier_trx_id,
-                    'fail_reason' => $cleanNote !== '' ? $cleanNote : ($failMessage ?: 'VIPayment mengembalikan status error'),
+                    'fail_reason' => $trx->supplierFailureReasonWithLegacyRefund($cleanNote !== '' ? $cleanNote : ($failMessage ?: 'VIPayment mengembalikan status error')),
                 ]);
 
                 return array_filter([
@@ -272,7 +272,7 @@ class VipaymentStatusSyncService
         $trx->cost_price = $summary['cost_price'];
         $trx->net_profit = $trx->recalculateProfit();
         $trx->order_status = $summary['order_status'];
-        $trx->fail_reason = $summary['fail_reason'];
+        $trx->fail_reason = $trx->supplierFailureReasonWithLegacyRefund($summary['fail_reason']);
 
         if ($summary['order_status'] === Transaction::ORDER_SUCCESS) {
             $trx->completed_at = now();
@@ -409,7 +409,7 @@ class VipaymentStatusSyncService
             Transaction::ORDER_FAILED => [
                 'ok' => true,
                 'status' => Transaction::ORDER_FAILED,
-                'message' => "Status {$original->invoice_no} gagal di VIPayment: {$updated->fail_reason}.",
+                'message' => "Status {$original->invoice_no} gagal di VIPayment: ".($updated->failureReasonForDisplay() ?? 'Alasan tidak tersedia').'.',
             ],
             default => [
                 'ok' => true,

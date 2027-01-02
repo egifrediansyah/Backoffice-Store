@@ -2795,7 +2795,7 @@ class BotFlowService
 
         $isGlobalChoice = in_array($lower, ['1', 'lanjut global', 'global', 'tukar diamond', 'diamond reguler'], true)
             || ($isChoiceState && $this->intent->isConfirmIntent($lower));
-        $destination = $this->parseRefundDestination($text);
+        $destination = $this->intent->parseRefundDestination($text);
         $isRefundChoice = in_array($lower, ['2', 'refund'], true)
             || ($isChoiceState && ($destination !== null || str_contains($text, '|')))
             || ($targetInvoiceNo !== null && $destination !== null)
@@ -2884,7 +2884,7 @@ class BotFlowService
             return;
         }
 
-        $destination = $this->parseRefundDestination($text);
+        $destination = $this->intent->parseRefundDestination($text);
         if ($destination === null) {
             $this->promptForRefundDestination($session, $failedTrx);
 
@@ -2919,28 +2919,6 @@ class BotFlowService
 
             *{$storeName}* 💎
             MESSAGE);
-    }
-
-    /** @return array{provider: string, account_number: string, account_holder: string}|null */
-    private function parseRefundDestination(string $text): ?array
-    {
-        $parts = array_map('trim', explode('|', $text));
-        if (count($parts) === 3) {
-            [$provider, $accountNumber, $accountHolder] = $parts;
-        } elseif (preg_match('/\A(.+?)\h+([0-9]{6,20})\h+a\.n\.?\h+(.+)\z/iu', trim($text), $matches) === 1) {
-            [, $provider, $accountNumber, $accountHolder] = $matches;
-        } else {
-            return null;
-        }
-        if (! preg_match("/\A[\p{L}\p{N} .&'()-]{1,60}\z/u", $provider)
-            || ! preg_match('/\p{L}/u', $provider)
-            || ! preg_match('/\A\d{6,20}\z/', $accountNumber)
-            || ! preg_match("/\A[\p{L}\p{M} .’'(),-]{1,100}\z/u", $accountHolder)
-            || ! preg_match('/\p{L}/u', $accountHolder)) {
-            return null;
-        }
-
-        return ['provider' => $provider, 'account_number' => $accountNumber, 'account_holder' => $accountHolder];
     }
 
     /** @param array{provider: string, account_number: string, account_holder: string} $destination */
