@@ -364,11 +364,29 @@ class BotFlowService
         if ($this->intent->isPaymentInfoIntent($lower)) {
             $this->reply(
                 $session->phone,
-                "💳 *{ METODE PEMBAYARAN }*\n"
-                ."━━━━━━━━━━━━━━━━\n"
-                ."𖹭 Pembayaran pakai *QRIS* (bisa scan lewat DANA, OVO, GoPay, ShopeePay, LinkAja, atau semua Mobile Banking).\n"
-                ."𖹭 Transfer sesuai nominal agar cepat terverifikasi.\n\n"
-                .'Ketik *menu* untuk pilih paket ya! 💎'
+                <<<'MESSAGE'
+                💳 *METODE PEMBAYARAN*
+                ━━━━━━━━━━━━━━━━
+
+                Pembayaran melalui *QRIS*, mendukung DANA, OVO, GoPay, ShopeePay, LinkAja, dan Mobile Banking yang mendukung QRIS.
+
+                📌 *CARA PEMBAYARAN*
+
+                ① Pilih paket top up yang diinginkan.
+                ② Scan kode QRIS yang diberikan.
+                ③ Masukkan nominal sesuai tagihan, termasuk kode unik.
+                ④ Pastikan nominal sudah benar sebelum melakukan pembayaran.
+                ⑤ Setelah berhasil, lakukan konfirmasi pembayaran dan tunggu proses verifikasi.
+
+                ⚠️ *PENTING*
+                • Jangan membulatkan atau mengubah nominal pembayaran.
+                • Simpan bukti pembayaran hingga pesanan selesai.
+                • Jika pembayaran belum terverifikasi, jangan melakukan pembayaran ulang.
+
+                ⚡ Mudah, praktis, dan cepat!
+
+                Ketik *menu* untuk mulai memilih paket top up favoritmu. 💎
+                MESSAGE
             );
 
             return true;
@@ -2879,24 +2897,41 @@ class BotFlowService
     private function promptForRefundDestination(BotSession $session, Transaction $transaction): void
     {
         $total = number_format($transaction->sell_price, 0, ',', '.');
-        $this->reply(
-            $session->phone,
-            "Untuk refund *{$transaction->invoice_no}* sebesar *Rp{$total}*, kirim ketiga data ini dalam satu pesan:\n\n"
-            ."*Bank / E-Wallet | Nomor Rekening / HP | Nama Pemilik*\n"
-            ."Contoh: `DANA | 081234567890 | Budi`\n\n"
-            .'Jangan kirim PIN, OTP, atau kata sandi. Ketik *batal* untuk keluar.'
-        );
+        $storeName = $this->storeName();
+
+        $this->reply($session->phone, <<<MESSAGE
+            💸 *PENGAJUAN REFUND*
+            ━━━━━━━━━━━━━━━━
+
+            𖹭 Invoice: *{$transaction->invoice_no}*
+            𖹭 Refund: *Rp{$total} (100%)*
+
+            📝 *FORMAT REFUND*
+
+            Kirim Nama Bank/E-Wallet + Nomor Rekening/HP + Atas Nama.
+
+            *Contoh:*
+            *DANA 081234567890 a.n Budi*
+
+            ⚠️ Pastikan data benar dan rekening masih aktif.
+
+            🙏 Terima kasih atas kesabarannya, Kak.
+
+            *{$storeName}* 💎
+            MESSAGE);
     }
 
     /** @return array{provider: string, account_number: string, account_holder: string}|null */
     private function parseRefundDestination(string $text): ?array
     {
         $parts = array_map('trim', explode('|', $text));
-        if (count($parts) !== 3) {
+        if (count($parts) === 3) {
+            [$provider, $accountNumber, $accountHolder] = $parts;
+        } elseif (preg_match('/\A(.+?)\h+([0-9]{6,20})\h+a\.n\.?\h+(.+)\z/iu', trim($text), $matches) === 1) {
+            [, $provider, $accountNumber, $accountHolder] = $matches;
+        } else {
             return null;
         }
-
-        [$provider, $accountNumber, $accountHolder] = $parts;
         if (! preg_match("/\A[\p{L}\p{N} .&'()-]{1,60}\z/u", $provider)
             || ! preg_match('/\p{L}/u', $provider)
             || ! preg_match('/\A\d{6,20}\z/', $accountNumber)

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendWhatsappJob;
 use App\Models\BotSession;
 use App\Models\ChatLog;
 use App\Models\Product;
@@ -10,6 +11,7 @@ use App\Models\User;
 use App\Models\WebhookLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -54,6 +56,28 @@ class TopupBotFlowTest extends TestCase
             'is_active' => true,
             'sort_order' => 1,
         ]);
+    }
+
+    public function test_payment_information_reply_shows_qris_steps_and_duplicate_payment_warning(): void
+    {
+        Queue::fake([SendWhatsappJob::class]);
+
+        $this->postJson('/api/webhooks/starsender', [
+            'id' => 'payment-info',
+            'from' => '081234567890',
+            'message' => 'metode pembayaran',
+            'pushName' => 'Pembeli',
+        ])->assertOk();
+
+        Queue::assertPushed(SendWhatsappJob::class, function (SendWhatsappJob $job): bool {
+            $message = $job->message;
+
+            return str_starts_with($message, '💳 *METODE PEMBAYARAN*')
+                && str_contains($message, '📌 *CARA PEMBAYARAN*')
+                && str_contains($message, '③ Masukkan nominal sesuai tagihan, termasuk kode unik.')
+                && str_contains($message, '• Jika pembayaran belum terverifikasi, jangan melakukan pembayaran ulang.')
+                && str_ends_with($message, 'Ketik *menu* untuk mulai memilih paket top up favoritmu. 💎');
+        });
     }
 
     public function test_guided_whatsapp_order_to_vipayment_completion_flow(): void
