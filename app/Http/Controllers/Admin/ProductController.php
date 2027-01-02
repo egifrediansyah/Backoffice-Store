@@ -164,7 +164,7 @@ class ProductController extends Controller
             ['old_active' => $oldActive, 'new_active' => $isActive, 'show_in_bot' => $showInBot],
         );
 
-        return back()->with('success', "Produk {$product->code} diperbarui.");
+        return back()->withFragment('produk-toko')->with('success', "Produk {$product->code} diperbarui.");
     }
 
     public function bulkAction(Request $request): RedirectResponse
@@ -185,7 +185,7 @@ class ProductController extends Controller
         $count = count($ids);
 
         if ($count === 0) {
-            return back()->with('error', 'Tidak ada produk yang cocok untuk aksi massal ini.');
+            return back()->withFragment('produk-toko')->with('error', 'Tidak ada produk yang cocok untuk aksi massal ini.');
         }
 
         if ($data['action'] === 'delete') {
@@ -223,7 +223,7 @@ class ProductController extends Controller
             ['action' => $data['action'], 'count' => $count, 'apply_filtered' => $applyFiltered],
         );
 
-        return back()->with('success', "Aksi massal berhasil diterapkan ke {$count} produk.");
+        return back()->withFragment('produk-toko')->with('success', "Aksi massal berhasil diterapkan ke {$count} produk.");
     }
 
     private function filteredProductsQuery(Request $request): Builder

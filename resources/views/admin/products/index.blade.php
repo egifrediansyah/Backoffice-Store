@@ -46,6 +46,25 @@
         menu.setAttribute('aria-expanded', String(open));
     });
 
+    const store = document.getElementById('produk-toko');
+    const catalog = document.getElementById('produk-vipayment');
+    const alignmentTolerance = 64;
+    let previousStoreTop = store.getBoundingClientRect().top + window.scrollY;
+    const alignStore = () => {
+        if (window.location.hash === '#produk-toko') store.scrollIntoView({ block: 'start' });
+    };
+
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) requestAnimationFrame(alignStore);
+    });
+
+    new ResizeObserver(() => {
+        const storeTop = store.getBoundingClientRect().top;
+        const wasAtStore = Math.abs(previousStoreTop - window.scrollY) <= alignmentTolerance;
+        previousStoreTop = storeTop + window.scrollY;
+
+        if (wasAtStore && Math.abs(storeTop) > alignmentTolerance) alignStore();
+    }).observe(catalog);
 })();
 </script>
 @endsection

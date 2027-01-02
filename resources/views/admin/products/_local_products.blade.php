@@ -28,7 +28,7 @@
         @endforeach
     </div>
 
-    <form method="GET" action="{{ route('admin.products.index') }}#produk-toko" class="flex flex-wrap gap-2 text-xs">
+    <form id="local-product-filters" method="GET" action="{{ route('admin.products.index') }}#produk-toko" class="flex flex-wrap gap-2 text-xs">
         <input type="text" name="search" value="{{ request('search') }}" placeholder="Cari kode, nama produk, game..." class="border border-slate-200 rounded-xl px-3 py-1.5 bg-white w-56">
         <select name="operator" class="border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white max-w-xs">
             <option value="">Semua Game / Brand</option>
@@ -205,6 +205,14 @@
 
 <script>
 (() => {
+    const filters = document.getElementById('local-product-filters');
+    filters?.addEventListener('submit', event => {
+        const destination = new URL(filters.action);
+        destination.search = new URLSearchParams(new FormData(filters)).toString();
+        event.preventDefault();
+        window.location.assign(destination.href);
+    });
+
     document.querySelectorAll('[data-currency]').forEach((input) => {
         input.addEventListener('input', () => {
             const digits = input.value.replace(/\D/g, '');

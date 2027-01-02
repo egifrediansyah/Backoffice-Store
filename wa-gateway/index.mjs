@@ -63,6 +63,12 @@ const PUBLIC_DIR = path.join(projectRoot, 'public');
 
 fs.mkdirSync(AUTH_DIR, { recursive: true });
 
+function clearAuthDirectory() {
+    for (const entry of fs.readdirSync(AUTH_DIR)) {
+        fs.rmSync(path.join(AUTH_DIR, entry), { recursive: true, force: true });
+    }
+}
+
 const logger = pino({ level: getConfig('BAILEYS_LOG_LEVEL', 'silent') });
 
 const state = {
@@ -356,8 +362,7 @@ async function connectWhatsApp() {
 
             if (loggedOut) {
                 console.log('[Baileys] Sesi logged out. Membersihkan auth dan membuat QR baru...');
-                fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-                fs.mkdirSync(AUTH_DIR, { recursive: true });
+                clearAuthDirectory();
             } else {
                 console.log(`[Baileys] Koneksi terputus (${state.lastError}). Menyambung ulang dalam 3 detik...`);
             }
@@ -570,8 +575,7 @@ const server = http.createServer(async (req, res) => {
             if (sock) {
                 await sock.logout().catch(() => {});
             }
-            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-            fs.mkdirSync(AUTH_DIR, { recursive: true });
+            clearAuthDirectory();
             Object.keys(jidMap).forEach((key) => delete jidMap[key]);
             await connectWhatsApp();
             sendJson(res, 200, { success: true, message: 'Sesi WhatsApp di-reset, QR baru sedang dibuat.' });

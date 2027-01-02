@@ -396,6 +396,36 @@ class BackofficeFeaturesTest extends TestCase
             ->assertDontSee('Auto-Centang Item Biasa Dibeli User');
     }
 
+    public function test_updating_a_product_returns_to_the_filtered_store_table(): void
+    {
+        $owner = User::factory()->create(['role' => User::ROLE_OWNER]);
+        $product = Product::query()->create([
+            'code' => 'MLWDP',
+            'provider_code' => 'MLWDP',
+            'operator_name' => 'Mobile Legends',
+            'name' => 'Weekly Diamond Pass',
+            'category' => 'membership',
+            'region' => 'ID',
+            'cost_price' => 20000,
+            'sell_price' => 22000,
+            'is_active' => true,
+        ]);
+        $filteredUrl = route('admin.products.index', ['category' => 'membership', 'region' => 'ID']);
+
+        $this->actingAs($owner)
+            ->from($filteredUrl)
+            ->put(route('admin.products.update', $product), [
+                'provider_code' => $product->provider_code,
+                'name' => $product->name,
+                'sell_price' => 23000,
+                'is_active' => true,
+            ])
+            ->assertRedirect($filteredUrl.'#produk-toko')
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseHas('products', ['id' => $product->id, 'sell_price' => 23000]);
+    }
+
     public function test_bulk_action_with_apply_filtered_updates_all_pages_for_a_game(): void
     {
         $owner = User::factory()->create(['role' => User::ROLE_OWNER]);
@@ -431,13 +461,16 @@ class BackofficeFeaturesTest extends TestCase
         ]);
 
         // Hide ALL 40 Mobile Legends products across pages via apply_filtered=1, leaving PUBG Mobile untouched
+        $filteredUrl = route('admin.products.index', ['operator' => 'Mobile Legends', 'page' => 2]);
+
         $this->actingAs($owner)
+            ->from($filteredUrl)
             ->post('/admin/products/bulk-action', [
                 'action' => 'hide_from_bot',
                 'apply_filtered' => '1',
                 'operator' => 'Mobile Legends',
             ])
-            ->assertRedirect()
+            ->assertRedirect($filteredUrl.'#produk-toko')
             ->assertSessionHas('success');
 
         $this->assertSame(0, Product::query()->where('operator_name', 'Mobile Legends')->where('show_in_bot', true)->count());
