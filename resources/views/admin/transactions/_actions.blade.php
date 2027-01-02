@@ -4,6 +4,7 @@
     $showDetailLink = $showDetailLink ?? true;
     $canAct = auth()->user()?->hasPermission('transactions.action');
     $hasRefundDestination = $canAct && $trx->refundDestination() !== null;
+    $hasLegacyRefundRequest = $needsAction && $trx->hasLegacyRefundRequest();
 @endphp
 
 <div class="space-y-2">
@@ -48,7 +49,24 @@
         </div>
     @endif
 
-    @if($canAct && $needsAction && ! $hasRefundDestination)
+    @if($canAct && $hasLegacyRefundRequest && ! $hasRefundDestination)
+        <div class="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900 space-y-1">
+            <p class="font-semibold">Tujuan pengembalian dana perlu dicatat ulang</p>
+            @if($trx->canRequestFullRefund())
+                <p>Kirim ulang petunjuk lewat WhatsApp agar pembeli bisa mengisi rekening tujuan. Jangan transfer berdasarkan catatan lama.</p>
+                @if(! $showDetailLink)
+                    <form method="POST" action="{{ route('admin.transactions.send-failure-options', $trx) }}">
+                        @csrf
+                        <button class="font-semibold underline">Kirim Petunjuk Refund via WhatsApp</button>
+                    </form>
+                @endif
+            @else
+                <p>Refund penuh tidak tersedia. Periksa status setiap unit di supplier sebelum menindaklanjuti.</p>
+            @endif
+        </div>
+    @endif
+
+    @if($canAct && $needsAction && ! $hasRefundDestination && ! $hasLegacyRefundRequest)
         @php
             $syncHelper = app(\App\Services\VipaymentStatusSyncService::class);
             $isFtFail = $syncHelper->isFirstTopUpTransaction($trx) && stripos((string) $trx->fail_reason, 'CROSS_BORDER') === false;
@@ -91,7 +109,7 @@
             </a>
         @endif
 
-        @if($canAct && ! $hasRefundDestination && $trx->payment_status === 'PAID' && $trx->order_status !== 'SUCCESS')
+        @if($canAct && ! $hasRefundDestination && ! $hasLegacyRefundRequest && $trx->payment_status === 'PAID' && $trx->order_status !== 'SUCCESS')
             <form method="POST" action="{{ route('admin.transactions.retry', $trx) }}">
                 @csrf
                 <button class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium">Retry VIPayment</button>

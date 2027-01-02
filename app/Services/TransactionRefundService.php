@@ -36,28 +36,27 @@ class TransactionRefundService
                 ? str_repeat('•', strlen($accountNumber) - 4).substr($accountNumber, -4)
                 : '••••';
             $storeName = AppSetting::getValue('store_name', (string) config('app.name', 'MYSTRÉ Store'));
-            $separator = '━━━━━━━━━━━━━━━━━━';
-            $message = implode("\n", [
-                '💸 *REFUND BERHASIL*',
-                $separator,
-                '',
-                '📋 *Detail Refund*',
-                "Invoice : {$refund->invoice_no}",
-                "Nominal : *Rp{$total}*",
-                "Bank / E-Wallet : {$destination['provider']}",
-                "Nomor Tujuan : {$maskedNumber}",
-                "Nama Penerima : {$destination['account_holder']}",
-                'Status : Berhasil ✅',
-                '',
-                $separator,
-                'Dana telah dikembalikan sepenuhnya karena kendala pada proses top up.',
-                '',
-                'Silakan cek saldo atau mutasi rekening kamu.',
-                '',
-                "Mohon maaf atas kendalanya dan terima kasih telah mempercayai {$storeName}. 🙏",
-                '',
-                "*{$storeName}* — _Your Gaming Partner_",
-            ]);
+            $message = <<<MESSAGE
+                💸 *REFUND BERHASIL*
+                ━━━━━━━━━━━━━━━━
+
+                Pengembalian dana untuk pesanan kamu telah berhasil diproses.
+
+                📌 *DETAIL REFUND*
+
+                𖹭 Invoice: *{$refund->invoice_no}*
+                𖹭 Nominal Refund: *Rp{$total}*
+                𖹭 Bank/E-Wallet: *{$destination['provider']}*
+                𖹭 Nomor Rekening: *{$maskedNumber}*
+                𖹭 Atas Nama: *{$destination['account_holder']}*
+                𖹭 Status: *Berhasil* ✅
+
+                Silakan cek saldo atau mutasi rekening tujuan untuk memastikan dana telah diterima.
+
+                🙏 Mohon maaf atas ketidaknyamanannya dan terima kasih telah mempercayai *{$storeName}*.
+
+                Ketik *menu* untuk kembali memilih paket top up favoritmu. 💎
+                MESSAGE;
 
             ActivityLog::record(
                 'transaction.refund',

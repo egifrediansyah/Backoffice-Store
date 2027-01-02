@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\ProcessVipaymentOrderJob;
 use App\Jobs\SendWhatsappJob;
+use App\Models\AppSetting;
 use App\Models\BotSession;
 use App\Models\ChatLog;
 use App\Models\Product;
@@ -71,8 +72,53 @@ class RefundWorkflowTest extends TestCase
         Queue::assertNotPushed(SendWhatsappJob::class, fn (SendWhatsappJob $job): bool => str_contains($job->message, 'REFUND BERHASIL'));
     }
 
+    public function test_refund_prompt_shows_the_new_format_and_accepts_the_advertised_example(): void
+    {
+        AppSetting::setMany(['store_name' => 'Toko Uji Refund']);
+        $transaction = $this->failedTransaction('PROMPT');
+        $phone = $transaction->customer_phone;
+        app(VipaymentStatusSyncService::class)->dispatchFailureNotification($transaction);
+
+        $this->sendMessage($phone, '2');
+
+        $expectedMessage = <<<MESSAGE
+            💸 *PENGAJUAN REFUND*
+            ━━━━━━━━━━━━━━━━
+
+            𖹭 Invoice: *{$transaction->invoice_no}*
+            𖹭 Refund: *Rp49.416 (100%)*
+
+            📝 *FORMAT REFUND*
+
+            Kirim Nama Bank/E-Wallet + Nomor Rekening/HP + Atas Nama.
+
+            *Contoh:*
+            *DANA 081234567890 a.n Budi*
+
+            ⚠️ Pastikan data benar dan rekening masih aktif.
+
+            🙏 Terima kasih atas kesabarannya, Kak.
+
+            *Toko Uji Refund* 💎
+            MESSAGE;
+        Queue::assertPushed(SendWhatsappJob::class, fn (SendWhatsappJob $job): bool => $job->phone === $phone && $job->message === $expectedMessage);
+
+        $this->sendMessage($phone, 'DANA 081234567890 a.n', $transaction->invoice_no);
+        $this->assertNull($transaction->fresh()->refundDestination());
+        $this->assertSame('[Data tujuan refund disembunyikan]', ChatLog::query()->latest('id')->firstOrFail()->message);
+
+        $this->sendMessage($phone, 'DANA 081234567890 a.n Budi', $transaction->invoice_no);
+
+        $this->assertSame(self::Destination, $transaction->fresh()->refundDestination());
+        $chatLog = ChatLog::query()->latest('id')->firstOrFail();
+        $this->assertSame('[Data tujuan refund disembunyikan]', $chatLog->message);
+        $this->assertStringNotContainsString('081234567890', json_encode($chatLog->raw_payload));
+        $this->assertStringNotContainsString('081234567890', json_encode(WebhookLog::query()->latest('id')->firstOrFail()->payload));
+    }
+
     public function test_backoffice_requires_destination_and_exposes_it_only_to_authorized_operators(): void
     {
+        AppSetting::setMany(['store_name' => 'Toko Uji Refund']);
         $transaction = $this->failedTransaction('ADMIN');
         $owner = User::factory()->create(['role' => User::ROLE_OWNER]);
         $viewer = User::factory()->create(['role' => User::ROLE_CS, 'permissions' => ['transactions.view']]);
@@ -99,7 +145,10 @@ class RefundWorkflowTest extends TestCase
         $this->actingAs($viewer, 'web')->get($web)->assertOk()->assertDontSee('081234567890');
         $this->actingAs($viewer, 'sanctum')->getJson($api)->assertOk()->assertJsonMissingPath('refund_destination')->assertJsonMissingPath('can_confirm_refund');
         $this->postJson($refund)->assertForbidden();
-        $this->actingAs($owner, 'web')->get($web)->assertOk()->assertSee('081234567890')->assertSee('Konfirmasi Transfer Refund');
+        $this->actingAs($owner, 'web')->get($web)->assertOk()->assertSee('081234567890')
+            ->assertSee('Pembeli meminta pengembalian dana. Belum tercatat sebagai selesai.')->assertSee('Konfirmasi Transfer Refund');
+        $this->get(route('admin.transactions.index'))->assertOk()->assertSee('Pembeli meminta pengembalian dana. Belum tercatat sebagai selesai.')
+            ->assertDontSee('081234567890');
 
         $this->from($web)->post(route('admin.transactions.refund', $transaction))->assertRedirect($web)->assertSessionHas('success');
         $this->actingAs($owner, 'sanctum')->postJson($refund)->assertUnprocessable();
@@ -110,15 +159,79 @@ class RefundWorkflowTest extends TestCase
         $this->assertSame(0, $transaction->net_profit);
         $this->assertSame('Supplier gagal', $transaction->fail_reason);
         Queue::assertPushed(SendWhatsappJob::class, 1);
+        $job = Queue::pushed(SendWhatsappJob::class)->first();
+        $this->assertSame($transaction->customer_phone, $job->phone);
+        $this->assertSame('ADMIN', $job->senderType);
+        $this->assertStringNotContainsString('081234567890', $job->message);
+        $this->assertSame(<<<MESSAGE
+            💸 *REFUND BERHASIL*
+            ━━━━━━━━━━━━━━━━
+
+            Pengembalian dana untuk pesanan kamu telah berhasil diproses.
+
+            📌 *DETAIL REFUND*
+
+            𖹭 Invoice: *{$transaction->invoice_no}*
+            𖹭 Nominal Refund: *Rp49.416*
+            𖹭 Bank/E-Wallet: *DANA*
+            𖹭 Nomor Rekening: *••••••••7890*
+            𖹭 Atas Nama: *Budi*
+            𖹭 Status: *Berhasil* ✅
+
+            Silakan cek saldo atau mutasi rekening tujuan untuk memastikan dana telah diterima.
+
+            🙏 Mohon maaf atas ketidaknyamanannya dan terima kasih telah mempercayai *Toko Uji Refund*.
+
+            Ketik *menu* untuk kembali memilih paket top up favoritmu. 💎
+            MESSAGE, $job->message);
+    }
+
+    public function test_legacy_refund_destination_is_displayed_separately_for_operators(): void
+    {
+        $transaction = $this->failedTransaction('LEGACY');
+        $legacyReason = 'Purchase Limit | Pembeli minta refund: BCA 9988776655 a.n. Pemilik Lama';
+        $transaction->update([
+            'fail_reason' => $legacyReason,
+            'serial_number' => 'Order sedang diproses oleh supplier',
+        ]);
+        $owner = User::factory()->create(['role' => User::ROLE_OWNER]);
+        $viewer = User::factory()->create(['role' => User::ROLE_CS, 'permissions' => ['transactions.view']]);
+        $index = route('admin.transactions.index');
+        $detail = route('admin.transactions.show', $transaction);
+
+        foreach ([$index, $detail] as $url) {
+            $this->actingAs($viewer)->get($url)->assertOk()
+                ->assertSee('Pembayaran diterima')
+                ->assertSee('Top-up ditolak penyedia')
+                ->assertSee('Penyedia melaporkan batas pembelian tercapai, tetapi tidak menyebutkan jenis batasnya.')
+                ->assertSee('Purchase Limit')
+                ->assertSee('Pembeli meminta pengembalian dana. Belum tercatat sebagai selesai.')
+                ->assertDontSee('9988776655')->assertDontSee('Pemilik Lama')
+                ->assertDontSee('Order sedang diproses oleh supplier')
+                ->assertDontSee('Kirim Petunjuk Refund via WhatsApp');
+        }
+
+        $this->actingAs($owner)->get($detail)->assertOk()
+            ->assertSee('Jangan transfer berdasarkan catatan lama')
+            ->assertSee('Kirim Petunjuk Refund via WhatsApp')
+            ->assertDontSee('Konfirmasi Transfer Refund')->assertDontSee('Retry VIPayment')
+            ->assertSeeInOrder(['Tujuan refund (catatan pembeli)', 'BCA', 'Nomor rekening / HP:', '9988776655', 'Nama pemilik:', 'Pemilik Lama']);
+        $this->get($index)->assertOk()->assertSee('9988776655');
+        $this->from($detail)->post(route('admin.transactions.send-failure-options', $transaction))
+            ->assertRedirect($detail)->assertSessionHas('success');
         Queue::assertPushed(SendWhatsappJob::class, fn (SendWhatsappJob $job): bool => $job->phone === $transaction->customer_phone
-            && $job->senderType === 'ADMIN'
-            && str_contains($job->message, '💸 *REFUND BERHASIL*')
             && str_contains($job->message, $transaction->invoice_no)
-            && str_contains($job->message, 'Rp49.416')
-            && str_contains($job->message, 'DANA')
-            && str_contains($job->message, 'Budi')
-            && str_contains($job->message, '••••••••7890')
-            && ! str_contains($job->message, '081234567890'));
+            && str_contains($job->message, 'Refund 100%') && ! str_contains($job->message, '9988776655'));
+
+        $this->actingAs($viewer, 'sanctum')->getJson(route('api.v1.backoffice.transactions.show', $transaction))
+            ->assertOk()->assertJsonPath('data.fail_reason', 'Purchase Limit')->assertDontSee('9988776655');
+        $this->assertSame($legacyReason, $transaction->fresh()->fail_reason);
+
+        $transaction->update(['payment_status' => Transaction::PAY_REFUNDED, 'refunded_at' => now()]);
+        $this->actingAs($owner, 'web')->get($detail)->assertOk()
+            ->assertSee('Refund selesai')->assertSee('Dikonfirmasi:')->assertSee('Purchase Limit')
+            ->assertDontSee('Belum tercatat sebagai selesai')->assertSee('9988776655')
+            ->assertDontSee('Kirim Petunjuk Refund via WhatsApp');
     }
 
     public function test_partial_success_cannot_be_confirmed_as_a_full_refund(): void

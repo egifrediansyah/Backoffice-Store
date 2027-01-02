@@ -45,8 +45,9 @@ class IncomingWhatsappService
         $mediaUrl = $this->storeIncomingMedia($rawMediaBase64, $mediaMime) ?? ($payload['file'] ?? null);
         $targetInvoiceNo = $this->extractTargetInvoice($message, $quotedMessage);
 
-        $isRefundDestinationMessage = ! $fromMe && ! $isGroup && substr_count($message, '|') >= 2
-            && preg_match('/\|\s*\+?[0-9][0-9 .-]*\s*\|/', $message) === 1;
+        $isRefundDestinationMessage = ! $fromMe && ! $isGroup
+            && ((substr_count($message, '|') >= 2 && preg_match('/\|\s*\+?[0-9][0-9 .-]*\s*\|/', $message) === 1)
+                || preg_match('/\h\+?[0-9][0-9 .-]{5,}\h+a\.n\.?(?=\h|\s*\z)/iu', $message) === 1);
         $loggedMessage = $isRefundDestinationMessage ? '[Data tujuan refund disembunyikan]' : $message;
         $loggedPayload = $isRefundDestinationMessage ? ['message' => $loggedMessage] : $payload;
 
