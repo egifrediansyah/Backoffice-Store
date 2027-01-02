@@ -12,6 +12,7 @@ use App\Models\ActivityLog;
 use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\WebhookLog;
+use App\Services\TransactionRefundService;
 use App\Services\VipaymentStatusSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -79,7 +80,7 @@ class TransactionController extends Controller
         ]);
     }
 
-    public function show(Transaction $transaction): JsonResponse
+    public function show(Request $request, Transaction $transaction): JsonResponse
     {
         $transaction->load('product:id,operator_name,region');
 
@@ -107,7 +108,9 @@ class TransactionController extends Controller
             'data' => new TransactionResource($transaction),
             'logs' => WebhookLogResource::collection($logs),
             'alternatives' => ProductResource::collection($alternatives),
-        ]);
+        ] + ($request->user()?->hasPermission('transactions.action') ? [
+            'refund_destination' => $transaction->refundDestination(),
+        ] : []))->header('Cache-Control', 'private, no-store');
     }
 
     public function syncProcessing(VipaymentStatusSyncService $statusSync): JsonResponse
@@ -197,21 +200,31 @@ class TransactionController extends Controller
 
     public function retry(Transaction $transaction): JsonResponse
     {
-        if ($transaction->payment_status !== Transaction::PAY_PAID) {
-            return response()->json([
-                'ok' => false,
-                'message' => 'Hanya transaksi PAID yang bisa di-retry ke VIPayment.',
-            ], 422);
+        $error = DB::transaction(function () use ($transaction): ?string {
+            $trx = Transaction::query()->lockForUpdate()->find($transaction->id);
+            if (! $trx || $trx->payment_status !== Transaction::PAY_PAID || $trx->order_status === Transaction::ORDER_SUCCESS) {
+                return 'Hanya transaksi PAID yang belum sukses yang bisa di-retry ke VIPayment.';
+            }
+
+            if ($trx->refundDestination() !== null) {
+                return 'Pesanan tidak dapat diproses ulang karena tujuan refund sudah tercatat.';
+            }
+
+            $trx->update([
+                'order_status' => Transaction::ORDER_PENDING,
+                'supplier_ref_id' => $trx->nextSupplierRefId(),
+                'supplier_trx_id' => null,
+                'fail_reason' => null,
+            ]);
+
+            ProcessVipaymentOrderJob::dispatch($trx->id)->afterCommit();
+
+            return null;
+        });
+
+        if ($error !== null) {
+            return response()->json(['ok' => false, 'message' => $error], 422);
         }
-
-        $transaction->update([
-            'order_status' => Transaction::ORDER_PENDING,
-            'supplier_ref_id' => $transaction->nextSupplierRefId(),
-            'supplier_trx_id' => null,
-            'fail_reason' => null,
-        ]);
-
-        ProcessVipaymentOrderJob::dispatch($transaction->id);
 
         ActivityLog::record(
             'transaction.retry',
@@ -253,53 +266,17 @@ class TransactionController extends Controller
         ], $result['ok'] ? 200 : 422);
     }
 
-    public function markRefunded(Transaction $transaction): JsonResponse
+    public function markRefunded(Transaction $transaction, TransactionRefundService $refundService): JsonResponse
     {
-        $refunded = DB::transaction(function () use ($transaction): ?Transaction {
-            $trx = Transaction::query()->lockForUpdate()->find($transaction->id);
-
-            if (! $trx || $trx->payment_status !== Transaction::PAY_PAID || $trx->order_status === Transaction::ORDER_SUCCESS) {
-                return null;
-            }
-
-            $trx->update([
-                'payment_status' => Transaction::PAY_REFUNDED,
-                'net_profit' => 0,
-                'fail_reason' => 'Refund ke pembeli',
-            ]);
-
-            return $trx;
-        });
-
-        if (! $refunded) {
-            return response()->json([
-                'ok' => false,
-                'message' => 'Hanya transaksi PAID yang belum sukses yang bisa ditandai REFUNDED.',
-            ], 422);
+        $error = $refundService->complete($transaction);
+        if ($error !== null) {
+            return response()->json(['ok' => false, 'message' => $error], 422);
         }
-
-        $total = number_format($refunded->sell_price, 0, ',', '.');
-        SendWhatsappJob::dispatch(
-            $refunded->customer_phone,
-            "💸 *REFUND DIPROSES ({$refunded->invoice_no})*\n"
-            ."━━━━━━━━━━━━━━━━\n"
-            ."Dana sebesar *Rp\u{00A0}{$total}* telah kami proses refund karena kendala topup pada akun tersebut.\n"
-            .'Silakan cek mutasi kamu ya. Terima kasih sudah menghubungi *'.config('app.name', 'MYSTRÉ Store').'*.',
-            null,
-            'ADMIN',
-        );
-
-        ActivityLog::record(
-            'transaction.refund',
-            "Menandai refund untuk {$refunded->invoice_no} (Rp {$total})",
-            'Transaction',
-            $refunded->invoice_no,
-        );
 
         return response()->json([
             'ok' => true,
-            'message' => "Transaksi {$refunded->invoice_no} ditandai REFUNDED.",
-            'data' => new TransactionResource($refunded->fresh('product:id,operator_name')),
+            'message' => "Transaksi {$transaction->invoice_no} ditandai REFUNDED.",
+            'data' => new TransactionResource($transaction->fresh('product:id,operator_name')),
         ]);
     }
 

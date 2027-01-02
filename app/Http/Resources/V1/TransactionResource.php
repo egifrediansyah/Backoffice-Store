@@ -41,6 +41,8 @@ class TransactionResource extends JsonResource
             'unit_results' => $this->unit_results,
             'payment_expired_at' => $this->payment_expired_at?->toIso8601String(),
             'paid_at' => $this->paid_at?->toIso8601String(),
+            'has_refund_destination' => $this->refundDestination() !== null,
+            'refunded_at' => $this->refunded_at?->toIso8601String(),
             'completed_at' => $this->completed_at?->toIso8601String(),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),

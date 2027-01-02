@@ -1,4 +1,15 @@
 {{-- Filter Game/Brand + Region + Pencarian --}}
+@php
+    $categoryOptions = \App\Models\Product::CATEGORY_LABELS + $availableCategories
+        ->mapWithKeys(fn ($category) => [$category => ucfirst(str_replace('_', ' ', $category))])->all();
+@endphp
+@if($canManage)
+    <datalist id="local-product-region-options">
+        @foreach($availableRegions->merge(['ID', 'GLOBAL', 'MY', 'SG', 'PH', 'VN', 'TH', 'BR', 'RU', 'TR'])->unique() as $regionOption)
+            <option value="{{ $regionOption }}"></option>
+        @endforeach
+    </datalist>
+@endif
 <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-4 space-y-3">
     <div class="flex flex-wrap items-center gap-1.5 text-xs">
         <span class="text-slate-500 font-semibold mr-1">Game / Brand:</span>
@@ -38,7 +49,7 @@
         </select>
         <select name="region" class="border border-slate-200 rounded-xl px-2.5 py-1.5 bg-white">
             <option value="">Semua Region</option>
-            @foreach(['ID', 'GLOBAL', 'MY', 'SG', 'PH', 'VN', 'TH', 'BR', 'RU', 'TR'] as $regOpt)
+            @foreach($availableRegions as $regOpt)
                 <option value="{{ $regOpt }}" @selected(request('region') === $regOpt)>{{ $regOpt }}</option>
             @endforeach
         </select>
@@ -132,10 +143,36 @@
                     <td class="p-3 space-y-1">
                         <div>
                             <span class="px-2 py-0.5 rounded text-[11px] font-semibold {{ ($product->region ?? 'ID') === 'ID' ? 'bg-indigo-100 text-indigo-700' : 'bg-amber-100 text-amber-800' }}">{{ $product->region ?? 'ID' }}</span>
+                            @if($product->has_custom_region)
+                                <span class="text-[10px] font-semibold text-indigo-600">Region Manual</span>
+                            @endif
                         </div>
                         <div>
                             <span class="px-1.5 py-0.5 rounded text-[10px] font-medium {{ $catBadge }}">{{ $product->category }}</span>
+                            @if($product->has_custom_category)
+                                <span class="text-[10px] font-semibold text-indigo-600">Kategori Manual</span>
+                            @endif
                         </div>
+                        @if($canManage)
+                            <details>
+                                <summary class="w-fit cursor-pointer whitespace-nowrap rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">Edit Region & Kategori</summary>
+                                <div class="mt-2 space-y-2">
+                                    <label class="block text-[11px] font-medium text-slate-700">
+                                        Region
+                                        <input type="text" form="product-{{ $product->id }}" name="region" value="{{ $product->region ?? 'ID' }}" list="local-product-region-options" maxlength="16" aria-label="Region {{ $product->code }}" class="block w-28 border border-slate-200 rounded-lg bg-white px-2 py-1 text-xs uppercase">
+                                    </label>
+                                    <label class="block text-[11px] font-medium text-slate-700">
+                                        Kategori
+                                        <select form="product-{{ $product->id }}" name="category" aria-label="Kategori {{ $product->code }}" class="block w-full border border-slate-200 rounded-lg bg-white px-2 py-1 text-xs">
+                                            @foreach($categoryOptions as $categoryValue => $categoryLabel)
+                                                <option value="{{ $categoryValue }}" @selected($product->category === $categoryValue)>{{ $categoryLabel }}</option>
+                                            @endforeach
+                                        </select>
+                                    </label>
+                                    <button type="submit" form="product-{{ $product->id }}" class="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700">Simpan</button>
+                                </div>
+                            </details>
+                        @endif
                     </td>
                     @if($canManage)
                         <td class="p-3 font-mono text-xs">{{ $product->provider_code }}<form id="product-{{ $product->id }}" method="POST" action="{{ route('admin.products.update', $product) }}">@csrf @method('PUT')<input type="hidden" name="provider_code" value="{{ $product->provider_code }}"></form></td>

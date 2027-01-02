@@ -45,11 +45,16 @@ class IncomingWhatsappService
         $mediaUrl = $this->storeIncomingMedia($rawMediaBase64, $mediaMime) ?? ($payload['file'] ?? null);
         $targetInvoiceNo = $this->extractTargetInvoice($message, $quotedMessage);
 
+        $isRefundDestinationMessage = ! $fromMe && ! $isGroup && substr_count($message, '|') >= 2
+            && preg_match('/\|\s*\+?[0-9][0-9 .-]*\s*\|/', $message) === 1;
+        $loggedMessage = $isRefundDestinationMessage ? '[Data tujuan refund disembunyikan]' : $message;
+        $loggedPayload = $isRefundDestinationMessage ? ['message' => $loggedMessage] : $payload;
+
         WebhookLog::query()->create([
             'source' => $source,
             'event' => $isManualAdminReply ? 'manual_admin_reply' : 'incoming_message',
             'reference' => $phone ?: null,
-            'payload' => $payload,
+            'payload' => $loggedPayload,
             'http_status' => 200,
         ]);
 
@@ -101,10 +106,10 @@ class IncomingWhatsappService
             'phone' => $phone,
             'direction' => 'IN',
             'sender_type' => 'USER',
-            'message' => $message,
+            'message' => $loggedMessage,
             'media_url' => $mediaUrl,
             'external_message_id' => $messageId,
-            'raw_payload' => $payload,
+            'raw_payload' => $loggedPayload,
         ]);
 
         BotSession::query()->where('phone', $phone)->update(['updated_at' => now()]);

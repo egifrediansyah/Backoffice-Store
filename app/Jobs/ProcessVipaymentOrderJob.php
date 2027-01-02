@@ -22,7 +22,7 @@ class ProcessVipaymentOrderJob implements ShouldQueue
         $transaction = DB::transaction(function () {
             $trx = Transaction::query()->with('product')->lockForUpdate()->find($this->transactionId);
 
-            if (! $trx || $trx->payment_status !== Transaction::PAY_PAID) {
+            if (! $trx || $trx->payment_status !== Transaction::PAY_PAID || $trx->refundDestination() !== null) {
                 return null;
             }
 

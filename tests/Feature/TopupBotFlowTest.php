@@ -141,6 +141,13 @@ class TopupBotFlowTest extends TestCase
         $this->assertSame('2021', $session->context['server_id']);
         $this->assertSame('ProPlayerML', $session->context['nickname']);
 
+        $confirmation = ChatLog::query()->where('phone', $session->phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
+        $this->assertStringContainsString("👤 *Informasi Akun*\nNickname : ProPlayerML\nUser ID : 12345678 (2021)", $confirmation);
+        $this->assertStringContainsString("🛒 *Detail Pesanan*\nItem : Weekly Diamond Pass\nTotal Bayar : *Rp27.500*", $confirmation);
+        $this->assertStringContainsString('✅ Balas *YA* untuk bayar via QRIS.', $confirmation);
+        $this->assertStringContainsString('• *tidak / ganti paket* — Pilih ulang paket', $confirmation);
+        $this->assertStringEndsWith('*MYSTRÉ Store* — _Your Gaming Partner_', $confirmation);
+
         // 4. User confirms with "YA"
         $this->postJson('/api/webhooks/starsender', [
             'id' => 'in-4',
@@ -297,10 +304,76 @@ class TopupBotFlowTest extends TestCase
         ]);
     }
 
+    public function test_whatsapp_category_shortcuts_follow_visible_products_for_the_account_region(): void
+    {
+        Http::fake(['https://api.starsender.online/api/send' => Http::response(['status' => true])]);
+
+        Product::query()->where('code', 'WDP')->update(['show_in_bot' => false]);
+        $product = Product::query()->create([
+            'code' => 'ML-VOUCHER',
+            'provider_code' => 'ML-VOUCHER',
+            'name' => 'Paket Khusus',
+            'category' => 'paket_khusus',
+            'region' => 'ID',
+            'cost_price' => 10000,
+            'sell_price' => 12000,
+            'is_active' => true,
+            'show_in_bot' => true,
+        ]);
+        $product->replicate()->fill([
+            'code' => 'ML-FT-INACTIVE-ID',
+            'provider_code' => 'ML-FT-INACTIVE-ID',
+            'category' => 'first_topup',
+            'is_active' => false,
+        ])->save();
+        $product->replicate()->fill([
+            'code' => 'ML-FT-MY',
+            'provider_code' => 'ML-FT-MY',
+            'category' => 'first_topup',
+            'region' => 'MY',
+        ])->save();
+        $phone = '628777888999';
+
+        foreach (['halo', 'format'] as $message) {
+            $this->postJson('/api/webhooks/starsender', [
+                'id' => 'category-guide-'.$message,
+                'from' => $phone,
+                'message' => $message,
+            ])->assertOk();
+
+            $reply = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
+            $this->assertStringContainsString('*paket khusus*', $reply);
+            $this->assertStringNotContainsString('*membership*', $reply);
+            $this->assertStringNotContainsString('*first topup*', $reply);
+        }
+
+        $session = BotSession::query()->where('phone', $phone)->firstOrFail();
+        $session->update(['context' => ['verified_account' => [
+            'game_id' => '12345678',
+            'server_id' => '2021',
+            'nickname' => 'Player',
+            'country' => 'Indonesia',
+            'region' => 'ID',
+        ]]]);
+
+        $this->postJson('/api/webhooks/starsender', [
+            'id' => 'category-shortcut',
+            'from' => $phone,
+            'message' => 'paket khusus',
+        ])->assertOk();
+
+        $this->assertSame('paket_khusus', $session->fresh()->context['menu_category']);
+        $reply = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
+        $this->assertStringContainsString('Paket Khusus', $reply);
+    }
+
     public function test_pricelist_category_search_pagination_and_format_commands(): void
     {
         Http::fake([
             'https://api.starsender.online/api/send' => Http::response(['status' => true], 200),
+            'https://vip-reseller.co.id/api/game-feature' => fn ($request) => ($request['type'] ?? '') === 'get-nickname'
+                ? Http::response(['result' => true, 'data' => 'ProPlayer'])
+                : Http::response(['result' => false]),
         ]);
 
         for ($i = 1; $i <= 24; $i++) {
@@ -331,8 +404,14 @@ class TopupBotFlowTest extends TestCase
             ->latest('id')
             ->firstOrFail()
             ->message;
-        $this->assertStringContainsString('Halo Budi!', $welcomeMsg);
-        $this->assertStringContainsString('Ketik *menu*', $welcomeMsg);
+        $this->assertStringStartsWith("🎮 *MYSTRÉ STORE*\n━━━━━━━━━━━━━━━━━━\n\n👋 Halo Budi! Selamat datang di MYSTRÉ Store.", $welcomeMsg);
+        $this->assertStringContainsString('🍁 *DAFTAR HARGA*', $welcomeMsg);
+        $this->assertStringContainsString('• *membership*', $welcomeMsg);
+        $this->assertStringNotContainsString('*first topup*', $welcomeMsg);
+        $this->assertStringContainsString('🛒 *CARA ORDER*', $welcomeMsg);
+        $this->assertStringContainsString('📌 *PERINTAH CEPAT*', $welcomeMsg);
+        $this->assertStringContainsString('💎 Ketik *menu* untuk mulai order!', $welcomeMsg);
+        $this->assertStringEndsWith('*MYSTRÉ Store* — _Your Gaming Partner_', $welcomeMsg);
         $this->assertSame(BotSession::STATE_IDLE, BotSession::query()->where('phone', $phone)->firstOrFail()->state);
 
         $this->postJson('/api/webhooks/starsender', [
@@ -369,10 +448,14 @@ class TopupBotFlowTest extends TestCase
             ->latest('id')
             ->firstOrFail()
             ->message;
-        $this->assertStringContainsString('🍁 *{ MEMBERSHIP & PASS }*', $pricelistMsg);
-        $this->assertStringContainsString('💎 *{ DIAMOND MLBB }*', $pricelistMsg);
-        $this->assertStringContainsString('🗒️ *Catatan ::*', $pricelistMsg);
-        $this->assertStringContainsString(':: *Rp', $pricelistMsg);
+        $this->assertStringContainsString('🎮 *MYSTRÉ STORE*', $pricelistMsg);
+        $this->assertStringContainsString("🍁 *MEMBERSHIP & PASS*\n━━━━━━━━━━━━━━━━━━\n01. Weekly Diamond Pass — Rp27.500", $pricelistMsg);
+        $this->assertStringContainsString("💎 *DIAMOND MOBILE LEGENDS*\n━━━━━━━━━━━━━━━━━━\n02. 10 💎 — Rp2.000", $pricelistMsg);
+        $this->assertStringContainsString('*next* / *pricelist 2*', $pricelistMsg);
+        $this->assertStringContainsString('📌 *Menu Lainnya*', $pricelistMsg);
+        $this->assertStringContainsString('Kategori: *diamond / membership*', $pricelistMsg);
+        $this->assertStringNotContainsString('first topup', $pricelistMsg);
+        $this->assertStringEndsWith('*MYSTRÉ Store* — _Your Gaming Partner_', $pricelistMsg);
 
         $session = BotSession::query()->where('phone', $phone)->firstOrFail();
         $this->assertSame(1, $session->context['menu_page']);
@@ -398,17 +481,37 @@ class TopupBotFlowTest extends TestCase
         $this->assertSame('membership', $session->context['menu_category']);
         $this->assertCount(1, $session->context['menu_map']);
 
-        // First Top Up products are grouped separately and filtered via "first topup"
-        Product::query()->create([
+        $firstTopUp = Product::query()->create([
             'code' => 'MLFT100',
             'provider_code' => 'MLFT100',
-            'name' => '[First Top Up] - 100 (50+50) Diamonds',
-            'category' => 'first_topup',
+            'name' => '50 + 50 Bonus First Topup',
+            'has_custom_name' => true,
+            'category' => 'diamond',
             'region' => 'ID',
             'cost_price' => 16449,
             'sell_price' => 17800,
             'is_active' => true,
             'sort_order' => 30,
+        ]);
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_OWNER]))
+            ->put(route('admin.products.update', $firstTopUp), [
+                'provider_code' => $firstTopUp->provider_code,
+                'name' => $firstTopUp->name,
+                'category' => 'first_topup',
+                'sell_price' => $firstTopUp->sell_price,
+                'is_active' => true,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseHas('products', [
+            'id' => $firstTopUp->id,
+            'category' => 'first_topup',
+            'has_custom_category' => true,
+            'has_custom_name' => true,
+            'name' => '50 + 50 Bonus First Topup',
+            'sell_price' => 17800,
+            'region' => 'ID',
         ]);
 
         $this->postJson('/api/webhooks/starsender', [
@@ -417,7 +520,7 @@ class TopupBotFlowTest extends TestCase
             'message' => 'diamond',
         ])->assertOk();
         $diamondOnlyMsg = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
-        $this->assertStringNotContainsString('First Top Up', $diamondOnlyMsg);
+        $this->assertStringNotContainsString('50 + 50 Bonus First Topup', $diamondOnlyMsg);
 
         $this->postJson('/api/webhooks/starsender', [
             'id' => 'pl-3-ft',
@@ -426,7 +529,35 @@ class TopupBotFlowTest extends TestCase
         ])->assertOk();
         $this->assertSame('first_topup', $session->fresh()->context['menu_category']);
         $ftMsg = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
-        $this->assertStringContainsString('[First Top Up] - 100 (50+50) Diamonds', $ftMsg);
+        $this->assertStringContainsString('50 + 50 Bonus First Topup', $ftMsg);
+        $this->assertSame([$firstTopUp->id], array_values($session->fresh()->context['menu_map']));
+
+        $newPhone = '628777888998';
+        $this->postJson('/api/webhooks/starsender', [
+            'id' => 'pl-ft-new',
+            'from' => $newPhone,
+            'message' => 'first topup',
+        ])->assertOk();
+        $newSession = BotSession::query()->where('phone', $newPhone)->firstOrFail();
+        $this->assertSame(BotSession::STATE_AWAITING_CHECK_ID, $newSession->state);
+
+        $this->postJson('/api/webhooks/starsender', [
+            'id' => 'pl-ft-new-id',
+            'from' => $newPhone,
+            'message' => '12345678 2021',
+        ])->assertOk();
+        $newSession->refresh();
+        $this->assertSame('first_topup', $newSession->context['menu_category']);
+        $this->assertSame([$firstTopUp->id], array_values($newSession->context['menu_map']));
+
+        $this->postJson('/api/webhooks/starsender', [
+            'id' => 'pl-ft-new-menu',
+            'from' => $newPhone,
+            'message' => 'pricelist',
+        ])->assertOk();
+        $fullMenu = ChatLog::query()->where('phone', $newPhone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
+        $this->assertStringContainsString("🎁 *FIRST TOP UP (1x/Akun)*\n━━━━━━━━━━━━━━━━━━\n02. 50 + 50 Bonus First Topup — Rp17.800", $fullMenu);
+        $this->assertStringContainsString("💎 *DIAMOND MOBILE LEGENDS*\n━━━━━━━━━━━━━━━━━━\n03. 10 💎 — Rp2.000", $fullMenu);
 
         // Selecting First Top Up shows BangJeff-style warning and rejects 2x quantity
         $this->postJson('/api/webhooks/starsender', [
@@ -445,6 +576,8 @@ class TopupBotFlowTest extends TestCase
         $ftWarnMsg = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
         $this->assertStringContainsString('PERHATIAN FIRST TOP UP', $ftWarnMsg);
         $this->assertStringContainsString('tempat lain / in-game', $ftWarnMsg);
+        $this->assertStringContainsString('Total Bayar : *Rp17.800*', $ftWarnMsg);
+        $this->assertStringContainsString('Balasan *OK* atau *SAYA MENGERTI*', $ftWarnMsg);
 
         // Selecting First Top Up again after already succeeding on this account in our store is blocked automatically
         $ftProduct = Product::query()->where('code', 'MLFT100')->firstOrFail();
@@ -993,7 +1126,7 @@ class TopupBotFlowTest extends TestCase
         Product::query()->create([
             'code' => 'MLBBGLOWDP',
             'provider_code' => 'MLBBGLOWDP',
-            'name' => 'Weekly Diamond Pass',
+            'name' => '1x Weekly Diamond Pass (Event Topup 100)',
             'category' => 'membership',
             'region' => 'GLOBAL',
             'cost_price' => 30467,
@@ -1054,16 +1187,15 @@ class TopupBotFlowTest extends TestCase
         $this->assertSame('GLOBAL', $session->context['verified_account']['region']);
 
         $globalMenuMsg = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
-        $this->assertStringContainsString('PRICELIST GLOBAL', $globalMenuMsg);
-        $this->assertStringContainsString('Nipp', $globalMenuMsg);
-        $this->assertStringContainsString('India', $globalMenuMsg);
-        $this->assertStringContainsString('31.800', $globalMenuMsg);
+        $this->assertStringContainsString("👤 *Informasi Akun*\nNickname : Nipp\nUser ID : 868120799 (12447)\nRegion : India", $globalMenuMsg);
+        $this->assertStringNotContainsString('Jalur Pricelist', $globalMenuMsg);
+        $this->assertStringContainsString("01. Weekly Diamond Pass — Rp31.800\n_Event Topup 100_", $globalMenuMsg);
 
-        // 3. Picking package "1" uses verified account and confirms GLOBAL SKU directly
+        // 3. Picking package "01" uses verified account and confirms GLOBAL SKU directly
         $this->postJson('/api/webhooks/starsender', [
             'id' => 'reg-3',
             'from' => $phone,
-            'message' => '1',
+            'message' => '01',
         ])->assertOk();
 
         $session->refresh();
@@ -1091,9 +1223,8 @@ class TopupBotFlowTest extends TestCase
         $this->assertSame('ID', $session->context['verified_account']['region']);
 
         $idMenuMsg = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
-        $this->assertStringContainsString('PRICELIST ID', $idMenuMsg);
-        $this->assertStringContainsString('Vesper', $idMenuMsg);
-        $this->assertStringContainsString('27.500', $idMenuMsg);
+        $this->assertStringContainsString("Nickname : Vesper\nUser ID : 716976258 (8857)\nRegion : Indonesia", $idMenuMsg);
+        $this->assertStringContainsString('01. Weekly Diamond Pass — Rp27.500', $idMenuMsg);
 
         // 5. Fast-track with mismatched region SKU (WDP is ID, account is India) warns user & offers GLOBAL menu
         $this->postJson('/api/webhooks/starsender', [

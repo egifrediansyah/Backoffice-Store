@@ -59,6 +59,8 @@ class ProductController extends Controller
             ->orderBy('category')
             ->pluck('category');
 
+        $availableRegions = Product::query()->distinct()->orderBy('region')->pluck('region');
+
         $balanceInfo = $vipayment->getCachedBalance();
         $catalogPayload = $manager->buildSummaryPayload();
 
@@ -67,6 +69,7 @@ class ProductController extends Controller
             'activeRegionCounts',
             'operatorStats',
             'availableCategories',
+            'availableRegions',
             'balanceInfo',
             'catalogPayload',
         ));
@@ -81,7 +84,7 @@ class ProductController extends Controller
             'provider_code' => ['required', 'string', 'max:64'],
             'operator_name' => ['nullable', 'string', 'max:120'],
             'name' => ['required', 'string', 'max:255'],
-            'category' => ['required', 'in:diamond,membership,first_topup,voucher,pulsa_data,ppob_ewallet'],
+            'category' => ['required', 'string', Rule::in(array_keys(Product::CATEGORY_LABELS))],
             'region' => ['nullable', 'string', 'max:16'],
             'cost_price' => ['required', 'integer', 'min:0'],
             'sell_price' => ['nullable', 'integer', 'min:0'],
@@ -129,6 +132,11 @@ class ProductController extends Controller
         $data = $request->validate([
             'provider_code' => ['required', 'string', 'max:64'],
             'name' => ['required', 'string', 'max:255'],
+            'category' => ['sometimes', 'required', 'string', 'max:32', Rule::in([
+                ...array_keys(Product::CATEGORY_LABELS),
+                ...Product::query()->distinct()->pluck('category')->all(),
+            ])],
+            'region' => ['sometimes', 'required', 'string', 'max:16', 'alpha_num:ascii'],
             'sell_price' => ['required', 'integer', 'min:0'],
             'is_active' => ['nullable', 'boolean'],
             'show_in_bot' => ['nullable', 'boolean'],
@@ -140,6 +148,10 @@ class ProductController extends Controller
         $showInWeb = $request->has('show_in_web') ? $request->boolean('show_in_web') : (bool) ($product->show_in_web ?? true);
         $oldSell = $product->sell_price;
         $oldActive = $product->is_active;
+        $oldCategory = $product->category;
+        $category = $data['category'] ?? $oldCategory;
+        $oldRegion = $product->region;
+        $region = isset($data['region']) ? strtoupper($data['region']) : $oldRegion;
         $nameChanged = trim($data['name']) !== trim((string) $product->name);
         $priceChanged = (int) $data['sell_price'] !== (int) $product->sell_price;
 
@@ -147,6 +159,8 @@ class ProductController extends Controller
             'provider_code' => $data['provider_code'],
             'name' => $data['name'],
             'has_custom_name' => $nameChanged ? true : (bool) $product->has_custom_name,
+            ...($category !== $oldCategory ? ['category' => $category, 'has_custom_category' => true] : []),
+            ...($region !== $oldRegion ? ['region' => $region, 'has_custom_region' => true] : []),
             'sell_price' => $data['sell_price'],
             'has_manual_price' => $priceChanged ? true : (bool) $product->has_manual_price,
             ...($priceChanged ? ['markup_percent' => null, 'markup_rounding' => null] : []),
@@ -161,7 +175,15 @@ class ProductController extends Controller
             "Memperbarui produk {$product->code} (Jual: Rp ".number_format($oldSell, 0, ',', '.').' → Rp '.number_format($data['sell_price'], 0, ',', '.').')',
             'Product',
             $product->code,
-            ['old_active' => $oldActive, 'new_active' => $isActive, 'show_in_bot' => $showInBot],
+            [
+                'old_active' => $oldActive,
+                'new_active' => $isActive,
+                'show_in_bot' => $showInBot,
+                'old_category' => $oldCategory,
+                'new_category' => $category,
+                'old_region' => $oldRegion,
+                'new_region' => $region,
+            ],
         );
 
         return back()->withFragment('produk-toko')->with('success', "Produk {$product->code} diperbarui.");

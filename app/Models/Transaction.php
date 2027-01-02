@@ -54,7 +54,11 @@ class Transaction extends Model
         'serial_number',
         'fail_reason',
         'completed_at',
+        'refund_destination',
+        'refunded_at',
     ];
+
+    protected $hidden = ['refund_destination'];
 
     protected function casts(): array
     {
@@ -69,7 +73,32 @@ class Transaction extends Model
             'payment_expired_at' => 'datetime',
             'paid_at' => 'datetime',
             'completed_at' => 'datetime',
+            'refund_destination' => 'encrypted:array',
+            'refunded_at' => 'datetime',
         ];
+    }
+
+    /** @return array{provider: string, account_number: string, account_holder: string}|null */
+    public function refundDestination(): ?array
+    {
+        $destination = $this->refund_destination;
+
+        return ! empty($destination['provider']) && ! empty($destination['account_number']) && ! empty($destination['account_holder'])
+            ? $destination
+            : null;
+    }
+
+    public function canRequestFullRefund(): bool
+    {
+        if ($this->payment_status !== self::PAY_PAID || $this->order_status !== self::ORDER_FAILED) {
+            return false;
+        }
+
+        if ($this->effectiveQuantity() === 1) {
+            return true;
+        }
+
+        return ($this->unitSummary()['failed'] ?? 0) === $this->effectiveQuantity();
     }
 
     public function product(): BelongsTo

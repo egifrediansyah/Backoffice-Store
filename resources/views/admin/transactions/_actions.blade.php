@@ -3,6 +3,7 @@
     $isExpiredOrUnpaid = ! in_array($trx->payment_status, ['PAID', 'REFUNDED'], true);
     $showDetailLink = $showDetailLink ?? true;
     $canAct = auth()->user()?->hasPermission('transactions.action');
+    $hasRefundDestination = $canAct && $trx->refundDestination() !== null;
 @endphp
 
 <div class="space-y-2">
@@ -29,7 +30,25 @@
         </form>
     @endif
 
-    @if($canAct && $needsAction)
+    @if($needsAction && $hasRefundDestination)
+        <div class="p-2.5 rounded-xl border border-rose-200 bg-rose-50 space-y-2 text-xs text-rose-800">
+            @if($trx->canRequestFullRefund())
+                <p class="font-semibold">Tujuan refund tercatat · Menunggu transfer manual</p>
+                @if($showDetailLink)
+                    <a href="{{ route('admin.transactions.show', $trx) }}" class="font-semibold underline">Buka detail untuk memverifikasi tujuan dan nominal</a>
+                @else
+                    <form method="POST" action="{{ route('admin.transactions.refund', $trx) }}" onsubmit="return confirm('Sudah transfer penuh ke tujuan tertera? Konfirmasi akan mencatat refund dan mengantrekan notifikasi WhatsApp.')">
+                        @csrf
+                        <button class="w-full px-2 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">Konfirmasi Transfer Refund</button>
+                    </form>
+                @endif
+            @else
+                <p class="font-semibold">Refund penuh tidak tersedia · Periksa status unit di supplier</p>
+            @endif
+        </div>
+    @endif
+
+    @if($canAct && $needsAction && ! $hasRefundDestination)
         @php
             $syncHelper = app(\App\Services\VipaymentStatusSyncService::class);
             $isFtFail = $syncHelper->isFirstTopUpTransaction($trx) && stripos((string) $trx->fail_reason, 'CROSS_BORDER') === false;
@@ -57,16 +76,11 @@
                 </form>
             @endif
 
-            <div class="grid grid-cols-2 gap-1.5">
-                <form method="POST" action="{{ route('admin.transactions.refund', $trx) }}" onsubmit="return confirm('Sudah transfer refund ke pembeli? Tandai transaksi ini sebagai REFUNDED & kirim notif WA?')">
-                    @csrf
-                    <button class="w-full px-2 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold">Tandai Refund</button>
-                </form>
-                <form method="POST" action="{{ route('admin.transactions.send-failure-options', $trx) }}">
-                    @csrf
-                    <button class="w-full px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold">{{ $isFtFail ? 'Tanya Pembeli (WA)' : 'Kirim Opsi WA' }}</button>
-                </form>
-            </div>
+            <p class="text-[11px] text-slate-600">{{ $trx->canRequestFullRefund() ? 'Refund: menunggu data tujuan dari pembeli.' : 'Refund penuh tidak tersedia; periksa status unit di supplier.' }}</p>
+            <form method="POST" action="{{ route('admin.transactions.send-failure-options', $trx) }}">
+                @csrf
+                <button class="w-full px-2 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold">{{ $isFtFail ? 'Tanya Pembeli (WA)' : 'Kirim Opsi WA' }}</button>
+            </form>
         </div>
     @endif
 
@@ -77,7 +91,7 @@
             </a>
         @endif
 
-        @if($canAct && $trx->payment_status === 'PAID' && $trx->order_status !== 'SUCCESS')
+        @if($canAct && ! $hasRefundDestination && $trx->payment_status === 'PAID' && $trx->order_status !== 'SUCCESS')
             <form method="POST" action="{{ route('admin.transactions.retry', $trx) }}">
                 @csrf
                 <button class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium">Retry VIPayment</button>

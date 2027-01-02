@@ -229,7 +229,7 @@ class VipaymentProductSyncTest extends TestCase
         Queue::assertPushed(SendWhatsappJob::class, fn ($job): bool => str_contains($job->message, 'VIPAYMENT PULIH'));
     }
 
-    public function test_existing_only_sync_preserves_markup_rule_and_manual_price(): void
+    public function test_existing_only_sync_preserves_markup_rule_and_manual_overrides(): void
     {
         Http::preventStrayRequests();
         Http::fake([
@@ -242,18 +242,28 @@ class VipaymentProductSyncTest extends TestCase
         ]);
         $markup = Product::query()->create([
             'code' => 'ML86-S1', 'provider_code' => 'ML86-S1', 'service_type' => 'game',
-            'name' => '86 Diamonds', 'category' => 'diamond', 'cost_price' => 25000, 'sell_price' => 26000,
+            'name' => '86 Diamonds', 'category' => 'membership', 'cost_price' => 25000, 'sell_price' => 26000,
             'markup_percent' => 3, 'markup_rounding' => 'ceil_500',
         ]);
         $manual = Product::query()->create([
             'code' => 'ML172-S1', 'provider_code' => 'ML172-S1', 'service_type' => 'game',
-            'name' => '172 Diamonds', 'category' => 'diamond', 'cost_price' => 45000, 'sell_price' => 47123,
+            'name' => '172 Diamonds', 'category' => 'first_topup', 'cost_price' => 45000, 'sell_price' => 47123,
             'has_manual_price' => true,
+            'has_custom_category' => true,
+            'region' => 'MY',
+            'has_custom_region' => true,
         ]);
 
         $this->artisan('vipayment:sync-products', ['--scope' => 'existing_only', '--overwrite-sell-price' => true])->assertSuccessful();
-        $this->assertDatabaseHas('products', ['id' => $markup->id, 'cost_price' => 26000, 'sell_price' => 27000, 'markup_percent' => 3]);
-        $this->assertDatabaseHas('products', ['id' => $manual->id, 'cost_price' => 50000, 'sell_price' => 47123, 'has_manual_price' => true]);
+        $this->assertDatabaseHas('products', [
+            'id' => $markup->id, 'cost_price' => 26000, 'sell_price' => 27000, 'markup_percent' => 3,
+            'category' => 'diamond', 'has_custom_category' => false,
+        ]);
+        $this->assertDatabaseHas('products', [
+            'id' => $manual->id, 'cost_price' => 50000, 'sell_price' => 47123, 'has_manual_price' => true,
+            'category' => 'first_topup', 'has_custom_category' => true,
+            'region' => 'MY', 'has_custom_region' => true,
+        ]);
     }
 
     public function test_vipayment_sync_commands_are_scheduled(): void

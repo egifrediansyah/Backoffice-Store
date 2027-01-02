@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\ProcessVipaymentOrderJob;
 use App\Jobs\SendWhatsappJob;
+use App\Models\AppSetting;
 use App\Models\BotSession;
 use App\Models\Product;
 use App\Models\Transaction;
@@ -491,6 +492,19 @@ class VipaymentStatusSyncService
 
     public function dispatchFailureNotification(Transaction $trx, string $senderType = 'BOT'): void
     {
+        $trx = $trx->fresh();
+        if (! $trx || $trx->payment_status !== Transaction::PAY_PAID || $trx->order_status !== Transaction::ORDER_FAILED
+            || $trx->refundDestination() !== null) {
+            return;
+        }
+
+        if (! $trx->canRequestFullRefund()) {
+            SendWhatsappJob::dispatch($trx->customer_phone, "Pesanan *{$trx->invoice_no}* memerlukan pengecekan per unit. Ketik *admin* untuk bantuan.", null, $senderType);
+            $this->adminAlert->notify("Pesanan *{$trx->invoice_no}* gagal dan memerlukan pengecekan status per unit di Backoffice.");
+
+            return;
+        }
+
         $accountLabel = $trx->formattedAccountLabel();
         $total = number_format($trx->sell_price, 0, ',', '.');
         $rawReason = trim((string) ($trx->fail_reason ?? 'Kendala supplier'));
@@ -503,29 +517,60 @@ class VipaymentStatusSyncService
             default => $rawReason,
         };
 
-        if ($isFirstTopUp && ! $isCrossBorder) {
-            $regularCandidate = $this->findRegularDiamondEquivalent($trx);
-            if ($regularCandidate !== null) {
-                $options = "Jika akun sudah pernah klaim First Top Up, silakan balas chat ini:\n"
-                    ."1️⃣ Balas *1* atau *tukar diamond* untuk dialihkan ke *{$regularCandidate->name}* (Diamond Reguler {$regularCandidate->region})\n"
-                    .'2️⃣ Atau balas *2* / kirim *Nama E-Wallet/Bank + Nomor Rekening* untuk *refund 100%* 🙏';
-            } else {
-                $options = "Akun kemungkinan sudah pernah klaim First Top Up.\n"
-                    .'Silakan balas *2* atau kirim *Nama E-Wallet/Bank + Nomor Rekening + Atas Nama* untuk *refund 100%* 🙏';
-            }
-        } else {
-            $globalCandidate = $this->findGlobalEquivalentProduct($trx);
-
-            if ($globalCandidate !== null) {
-                $previewName = "{$globalCandidate->name} ({$globalCandidate->region})";
-                $options = "Silakan balas chat ini:\n"
-                    ."1️⃣ Balas *1* atau *lanjut global* untuk dialihkan ke *{$previewName}*\n"
-                    .'2️⃣ Atau balas *2* / kirim *Nama E-Wallet/Bank + Nomor Rekening* untuk *refund 100%* 🙏';
-            } else {
-                $options = "Produk pengganti jalur Global yang sesuai harga tidak tersedia.\n"
-                    .'Silakan balas *2* atau kirim *Nama E-Wallet/Bank + Nomor Rekening + Atas Nama* untuk *refund 100%* 🙏';
-            }
+        $isRegularDiamondAlternative = $isFirstTopUp && ! $isCrossBorder;
+        $alternative = $isRegularDiamondAlternative
+            ? $this->findRegularDiamondEquivalent($trx)
+            : $this->findGlobalEquivalentProduct($trx);
+        $separator = '━━━━━━━━━━━━━━━━━━';
+        $accountId = Transaction::formatAccountLabel($trx->game_id, $trx->server_id);
+        $storeName = AppSetting::getValue('store_name', (string) config('app.name', 'MYSTRÉ Store'));
+        $lines = [
+            '⚠️ *PESANAN MEMERLUKAN TINDAKAN*',
+            $separator,
+            '',
+            '📋 *Detail Pesanan*',
+            "Invoice : {$trx->invoice_no}",
+        ];
+        if ($trx->nickname) {
+            $lines[] = "Nickname : {$trx->nickname}";
         }
+        $lines[] = "User ID : {$accountId}";
+        $lines[] = "Item : {$trx->product_name}";
+        $lines[] = "Total Bayar : *Rp{$total}*";
+        $lines[] = '';
+        $lines[] = '💳 *Pembayaran Berhasil*';
+        $lines[] = 'Pembayaran kamu sudah diterima, namun pesanan belum dapat diproses.';
+        $lines[] = '';
+
+        if ($alternative !== null) {
+            if ($isRegularDiamondAlternative) {
+                $lines[] = 'Jika akun kamu sudah pernah mengklaim bonus First Top Up, silakan pilih solusi berikut:';
+                $lines[] = '';
+                $lines[] = '1️⃣ *Tukar Diamond*';
+                $lines[] = $alternative->region === Product::REGION_ID
+                    ? 'Alihkan pesanan ke Diamond Reguler Indonesia.'
+                    : "Alihkan pesanan ke Diamond Reguler ({$alternative->region}).";
+            } else {
+                $lines[] = 'Silakan pilih solusi berikut:';
+                $lines[] = '';
+                $lines[] = '1️⃣ *Lanjut Global*';
+                $lines[] = "Alihkan pesanan ke {$alternative->name} ({$alternative->region}).";
+            }
+            $lines[] = '';
+        }
+
+        $lines[] = '2️⃣ *Refund 100%*';
+        $lines[] = "Pengembalian dana penuh sebesar Rp{$total}.";
+        $lines[] = '';
+        $lines[] = $separator;
+        $lines[] = $alternative !== null ? 'Balas *1* atau *2* untuk melanjutkan.' : 'Balas *2* untuk melanjutkan.';
+        $lines[] = '';
+        $lines[] = 'Untuk refund, kirim: *Bank / E-Wallet | Nomor Rekening / HP | Nama Pemilik*';
+        $lines[] = 'Contoh: `DANA | 081234567890 | Budi`';
+        $lines[] = '';
+        $lines[] = 'Mohon maaf atas kendalanya. 🙏';
+        $lines[] = '';
+        $lines[] = "*{$storeName}* — _Your Gaming Partner_";
 
         BotSession::query()->updateOrCreate(
             ['phone' => $trx->customer_phone],
@@ -536,20 +581,7 @@ class VipaymentStatusSyncService
             ],
         );
 
-        SendWhatsappJob::dispatch(
-            $trx->customer_phone,
-            "⚠️ *PESANAN PERLU KONFIRMASI*\n"
-            ."━━━━━━━━━━━━━━━━\n"
-            ."𖹭 Invoice :: `{$trx->invoice_no}`\n"
-            ."𖹭 Produk :: {$trx->product_name}\n"
-            ."𖹭 Akun :: {$accountLabel}\n"
-            ."𖹭 Kendala :: {$reasonText}\n"
-            ."━━━━━━━━━━━━━━━━\n"
-            ."Pembayaran *Rp\u{00A0}{$total}* kamu sudah diterima dan *aman*.\n\n"
-            .$options,
-            null,
-            $senderType,
-        );
+        SendWhatsappJob::dispatch($trx->customer_phone, implode("\n", $lines), null, $senderType);
 
         $this->adminAlert->notify(
             "⚠️ *ALERT ORDER GAGAL (SUPPLIER)*\n"
@@ -686,6 +718,10 @@ class VipaymentStatusSyncService
             $trx = Transaction::query()->lockForUpdate()->find($transaction->id);
 
             if (! $trx || $trx->payment_status !== Transaction::PAY_PAID || $trx->order_status === Transaction::ORDER_SUCCESS) {
+                return null;
+            }
+
+            if ($trx->refundDestination() !== null) {
                 return null;
             }
 

@@ -78,7 +78,7 @@ class BotFlowService
             return;
         }
 
-        if ($this->handlePriorityCommands($session, $text, $lower)) {
+        if ($this->handlePriorityCommands($session, $text, $lower, $targetInvoiceNo)) {
             return;
         }
 
@@ -100,7 +100,7 @@ class BotFlowService
         };
     }
 
-    private function handlePriorityCommands(BotSession $session, string $text, string $lower): bool
+    private function handlePriorityCommands(BotSession $session, string $text, string $lower, ?string $targetInvoiceNo): bool
     {
         if ($this->intent->isCancelIntent($lower)) {
             $session->resetState();
@@ -118,7 +118,13 @@ class BotFlowService
             return true;
         }
 
-        if ($this->handleFailedOrderChoiceInput($session, $text, $lower)) {
+        if ($session->state === BotSession::STATE_AWAITING_REFUND_ACCOUNT && ! $this->intent->isAdminIntent($lower)) {
+            $this->handleRefundAccountInput($session, $text, $targetInvoiceNo);
+
+            return true;
+        }
+
+        if ($this->handleFailedOrderChoiceInput($session, $text, $lower, $targetInvoiceNo)) {
             return true;
         }
 
@@ -251,12 +257,6 @@ class BotFlowService
 
     private function handleStateSpecificInput(BotSession $session, string $text, string $lower): bool
     {
-        if ($session->state === BotSession::STATE_AWAITING_REFUND_ACCOUNT) {
-            $this->handleRefundAccountInput($session, $text);
-
-            return true;
-        }
-
         if ($session->state === BotSession::STATE_SELECT_GAME) {
             if ($matchedGame = $this->resolveGameFromSelectionInput($session, $text)) {
                 $this->enterGameMenuFlow($session, $matchedGame);
@@ -391,18 +391,20 @@ class BotFlowService
         $activeNames = $activeGames->pluck('name');
         $gameHint = $this->intent->extractActiveGameFromText($text, $activeNames);
 
-        if ($keyword = $this->intent->extractSearchKeyword($text)) {
+        $categoryGame = $gameHint
+            ?? $this->currentSelectedGame($session)
+            ?? $activeNames->first();
+        $category = collect($activeGames->firstWhere('name', $categoryGame)['categories'] ?? [])
+            ->first(fn (string $key): bool => in_array($lower, [$key, $this->categoryCommand($key)], true));
+
+        if ($category === null && ($keyword = $this->intent->extractSearchKeyword($text))) {
             $this->handleSearchIntent($session, $keyword, $text);
 
             return true;
         }
 
-        if ($category = $this->intent->detectCategoryFilter($lower)) {
-            $targetGame = $gameHint
-                ?? $this->currentSelectedGame($session)
-                ?? $this->singleActiveBotGame()
-                ?? $activeNames->first(fn (string $g): bool => Product::isMlbbGame($g))
-                ?? $activeNames->first();
+        if ($category ??= $this->intent->detectCategoryFilter($lower)) {
+            $targetGame = $categoryGame;
 
             if ($targetGame !== null) {
                 $this->enterGameMenuFlow($session, $targetGame, category: $category, page: 1);
@@ -765,16 +767,34 @@ class BotFlowService
             'expires_at' => now()->addMinutes(20),
         ]);
 
-        $title = $changeAccount ? 'GANTI AKUN MLBB' : 'CEK AKUN MLBB DULU';
-        $intro = $changeAccount
-            ? 'Kirim *User ID & Server ID* akun baru kamu ya 👇'
-            : 'Sebelum masuk ke daftar pricelist, kirim *User ID & Server ID* kamu dulu ya 👇';
+        $storeName = $this->storeName();
+
+        if (! $changeAccount) {
+            $storeTitle = mb_strtoupper($storeName);
+
+            $this->reply(
+                $session->phone,
+                "🎮 *{$storeTitle}*\n"
+                ."_MOBILE LEGENDS TOP UP_\n"
+                ."━━━━━━━━━━━━━━━━━━\n\n"
+                ."👋 Selamat datang di {$storeName}!\n\n"
+                ."Silakan kirim *User ID & Server ID* akun Mobile Legends kamu untuk melihat daftar harga.\n\n"
+                ."📌 *Contoh format:*\n"
+                ."12345678 2021\n"
+                ."atau\n"
+                ."12345678(2021)\n\n"
+                ."━━━━━━━━━━━━━━━━━━\n"
+                ."*{$storeName}* — _Your Gaming Partner_"
+            );
+
+            return;
+        }
 
         $this->reply(
             $session->phone,
-            "🎮 *{$this->storeName()} — {$title}*\n"
+            "🎮 *{$storeName} — GANTI AKUN MLBB*\n"
             ."━━━━━━━━━━━━━━━━\n"
-            ."{$intro}\n"
+            ."Kirim *User ID & Server ID* akun baru kamu ya 👇\n"
             ."Contoh: `12345678 2021` atau `12345678(2021)`\n\n"
             .'🗒️ _Nickname & Region akan dicek otomatis supaya harga dan jalur topup sesuai akun kamu._'
         );
@@ -932,18 +952,21 @@ class BotFlowService
         $storeName = $this->storeName();
         $sortLabel = $direction === 'desc' ? ' (Tertinggi)' : '';
         $pageLabel = $totalPages > 1 ? " · Hal {$page}/{$totalPages}" : '';
-        $headerScope = $isMlbb ? "PRICELIST {$targetRegion}" : strtoupper($targetGame);
-
-        $lines = [
-            "🎮 *{$storeName} — {$headerScope}{$titleSuffix}{$sortLabel}*{$pageLabel}",
-            '━━━━━━━━━━━━━━━━',
-        ];
+        $separator = '━━━━━━━━━━━━━━━━━━';
+        $storeTitle = mb_strtoupper($storeName);
+        $gameTitle = strtoupper($targetGame);
+        $lines = $isMlbb
+            ? ["🎮 *{$storeTitle}*{$sortLabel}{$pageLabel}", $separator, '']
+            : ["🎮 *{$storeName} — {$gameTitle}{$titleSuffix}{$sortLabel}*{$pageLabel}", '━━━━━━━━━━━━━━━━'];
 
         if ($verified) {
             $nick = $verified['nickname'] ?: $verified['game_id'];
-            $countryTag = $verified['country'] ? " · {$verified['country']}" : '';
-            $lines[] = "✅ Akun :: *{$nick}* (`{$verified['game_id']}/{$verified['server_id']}`{$countryTag})";
-            $lines[] = "📋 Jalur Pricelist :: *{$targetRegion}*";
+            $region = $verified['country'] ?: $targetRegion;
+            $lines[] = '👤 *Informasi Akun*';
+            $lines[] = "Nickname : {$nick}";
+            $lines[] = "User ID : {$verified['game_id']} ({$verified['server_id']})";
+            $lines[] = "Region : {$region}";
+            $lines[] = '';
         } elseif (! $isMlbb) {
             $saved = $this->getSavedGameAccount($session, $targetGame);
             if ($saved) {
@@ -951,16 +974,18 @@ class BotFlowService
             }
         }
 
-        $lines[] = "Balas *angka* paket untuk langsung order 👇\n";
+        if (! $isMlbb) {
+            $lines[] = "Balas *angka* paket untuk langsung order 👇\n";
+        }
 
         $indexMap = [];
         $grouped = $products->groupBy(fn (Product $p): string => trim((string) ($p->category ?: 'diamond')) ?: 'diamond');
         $num = $offset + 1;
 
         $knownTitles = [
-            'membership' => '🍁 *{ MEMBERSHIP & PASS }*',
-            'first_topup' => '🎁 *{ FIRST TOP UP (1x/Akun) }*',
-            'diamond' => $isMlbb ? '💎 *{ DIAMOND MLBB }*' : '💎 *{ '.strtoupper($targetGame).' }*',
+            'membership' => $isMlbb ? '🍁 *MEMBERSHIP & PASS*' : '🍁 *{ MEMBERSHIP & PASS }*',
+            'first_topup' => $isMlbb ? '🎁 *FIRST TOP UP (1x/Akun)*' : '🎁 *{ FIRST TOP UP (1x/Akun) }*',
+            'diamond' => $isMlbb ? '💎 *DIAMOND MOBILE LEGENDS*' : "💎 *{ {$gameTitle} }*",
         ];
 
         $orderedCategories = array_values(array_unique(array_merge(
@@ -973,16 +998,28 @@ class BotFlowService
                 continue;
             }
 
-            $catTitle = $knownTitles[$catKey] ?? '🎮 *{ '.strtoupper(str_replace('_', ' ', $catKey)).' }*';
-            if ($category === null && ($isMlbb || count($grouped) > 1 || $catKey !== 'diamond')) {
-                $lines[] = $catTitle;
+            $categoryLabel = strtoupper(str_replace('_', ' ', $catKey));
+            if ($isMlbb) {
+                $lines[] = $knownTitles[$catKey] ?? "🎮 *{$categoryLabel}*";
+                $lines[] = $separator;
+            } elseif ($category === null && (count($grouped) > 1 || $catKey !== 'diamond')) {
+                $lines[] = $knownTitles[$catKey] ?? "🎮 *{ {$categoryLabel} }*";
             }
 
             foreach ($grouped->get($catKey) as $product) {
                 $indexMap[(string) $num] = $product->id;
                 $title = $this->formatProductMenuTitle($product, $hasMultipleRegions);
                 $price = number_format($product->sell_price, 0, ',', '.');
-                $lines[] = "*{$num}.* {$title} :: *Rp\u{00A0}{$price}*";
+                if ($isMlbb) {
+                    [$title, $eventNote] = $this->formatMlbbPricelistProduct($title, $catKey);
+                    $displayNumber = sprintf('%02d', $num);
+                    $lines[] = "{$displayNumber}. {$title} — Rp{$price}";
+                    if ($eventNote !== null) {
+                        $lines[] = "_{$eventNote}_";
+                    }
+                } else {
+                    $lines[] = "*{$num}.* {$title} :: *Rp\u{00A0}{$price}*";
+                }
                 $num++;
             }
 
@@ -998,15 +1035,33 @@ class BotFlowService
                 $navHints[] = '*prev* / *pricelist '.($page - 1).'*';
             }
             $lines[] = '📄 '.implode(' | ', $navHints);
+            if ($isMlbb) {
+                $lines[] = '';
+            }
         }
 
         $multiGame = $this->activeBotGames()->count() > 1;
-        $lines[] = '🗒️ *Catatan ::*';
-        $lines[] = '𖹭 Legal 100% & proses cepat via ID';
         if ($isMlbb) {
-            $lines[] = '𖹭 Filter :: *diamond* · *membership* · *first topup* · *cari 85*';
-            $lines[] = '𖹭 Ganti akun :: *ganti id*'.($multiGame ? ' · Pindah game :: *ganti game*' : '').' · CS :: *admin*';
+            $lines[] = $separator;
+            $lines[] = '🛒 *Balas nomor paket untuk order.*';
+            $lines[] = '';
+            $lines[] = '📌 *Menu Lainnya*';
+            $categories = $this->botCategoriesForGame($session, $targetGame);
+            if ($categories->isNotEmpty()) {
+                $lines[] = '• Kategori: *'.$categories->map($this->categoryCommand(...))->implode(' / ').'*';
+            }
+            $lines[] = '• Ganti akun: *ganti id*';
+            if ($multiGame) {
+                $lines[] = '• Pindah game: *ganti game*';
+            }
+            $lines[] = '• Customer service: *admin*';
+            $lines[] = '';
+            $lines[] = '🛡️ _100% Legal • Proses Cepat via ID_';
+            $lines[] = '';
+            $lines[] = "*{$storeName}* — _Your Gaming Partner_";
         } else {
+            $lines[] = '🗒️ *Catatan ::*';
+            $lines[] = '𖹭 Legal 100% & proses cepat via ID';
             $lines[] = '𖹭 Cari paket :: *cari* _(misal: cari 60)_';
             $lines[] = ($multiGame ? '𖹭 Pindah game :: *ganti game* · ' : '𖹭 ').'Ganti ID :: *ganti id* · CS :: *admin*';
         }
@@ -1038,6 +1093,29 @@ class BotFlowService
         ]);
 
         $this->reply($session->phone, implode("\n", $lines));
+    }
+
+    /**
+     * @return array{string, ?string}
+     */
+    private function formatMlbbPricelistProduct(string $title, string $category): array
+    {
+        $eventNote = null;
+        if (preg_match('/^(.+?)\s*\((Event Top\s*up[^()]*)\)$/iu', $title, $matches) === 1) {
+            $title = $matches[1];
+            $eventNote = $matches[2];
+        }
+
+        if ($category === 'membership' && strcasecmp($title, '1x Weekly Diamond Pass') === 0) {
+            $title = 'Weekly Diamond Pass';
+        }
+
+        if ($category === 'diamond' && preg_match('/^(\d+|\d{1,3}(?:[.,]\d{3})+)\s+Diamonds?$/i', $title, $matches) === 1) {
+            $quantity = (int) str_replace(['.', ','], '', $matches[1]);
+            $title = number_format($quantity, 0, ',', '.').' 💎';
+        }
+
+        return [$title, $eventNote];
     }
 
     private function sendProductSearch(
@@ -1103,6 +1181,36 @@ class BotFlowService
         return true;
     }
 
+    /** @return Collection<int, string> */
+    private function botCategoriesForGame(BotSession $session, string $gameName): Collection
+    {
+        $query = Product::active()->forBot()->forGame($gameName);
+
+        if (Product::isMlbbGame($gameName)) {
+            $region = $this->getVerifiedAccount($session)['region'] ?? Product::REGION_ID;
+            $query->whereIn('region', [$region, Product::REGION_GLOBAL]);
+        }
+
+        return $query->reorder('category')->distinct()->pluck('category')->filter()->values();
+    }
+
+    private function categoryCommand(string $category): string
+    {
+        return $category === 'first_topup' ? 'first topup' : str_replace('_', ' ', $category);
+    }
+
+    /** @return list<string> */
+    private function categoryGuideLines(BotSession $session, string $gameName, string $prefix, string $separator): array
+    {
+        return $this->botCategoriesForGame($session, $gameName)
+            ->map(function (string $category) use ($prefix, $separator): string {
+                $command = $this->categoryCommand($category);
+                $label = Product::CATEGORY_LABELS[$category] ?? ucfirst($command);
+
+                return "{$prefix} *{$command}* {$separator} {$label}";
+            })->all();
+    }
+
     private function sendWelcomeGuide(BotSession $session): void
     {
         $storeName = $this->storeName();
@@ -1120,28 +1228,45 @@ class BotFlowService
             $onlyGame = $games->first()['name'];
 
             if (Product::isMlbbGame($onlyGame)) {
+                $storeTitle = mb_strtoupper($storeName);
+                $separator = '━━━━━━━━━━━━━━━━━━';
                 $lines = [
-                    "✨ *Halo{$greetingName}! Selamat datang di {$storeName}*",
-                    '━━━━━━━━━━━━━━━━',
-                    "Topup Mobile Legends legal 100%, cepat & otomatis 24 jam 🎮\n",
-                    '🍁 *{ 1. LIHAT PRICELIST }*',
-                    '𖹭 *menu* / *pricelist* :: semua paket',
-                    '𖹭 *diamond* :: khusus Diamond MLBB',
-                    '𖹭 *membership* :: Weekly Pass / Starlight / Twilight',
-                    '𖹭 *first topup* :: Pengisian Pertama (50+50 s.d. 500+500)',
-                    "𖹭 Tanya langsung :: *harga 86 dm* / *wdp brp*\n",
-                    '⚡ *{ 2. CARA ORDER }*',
-                    '𖹭 Ketik *menu* → kirim *User ID & Server ID* dulu',
-                    '𖹭 Cek Nickname & Region otomatis → muncul pricelist sesuai akun',
-                    '𖹭 Balas *angka* paket → balas *YA* → scan *QRIS*\n',
-                    '🗒️ *Perintah Cepat ::*',
-                    '𖹭 `cekid 12345678 2021` :: cek nickname & region akun',
-                    '𖹭 *ganti id* :: ganti ke akun MLBB lain',
-                    '𖹭 `cek INV-XXXX` :: lacak status transaksi',
-                    '𖹭 *format* :: panduan lengkap',
-                    '𖹭 *batal* :: batalkan sesi · *admin* :: chat CS',
-                    '━━━━━━━━━━━━━━━━',
-                    'Ketik *menu* untuk lihat daftar harga sekarang! 💎',
+                    "🎮 *{$storeTitle}*",
+                    $separator,
+                    '',
+                    "👋 Halo{$greetingName}! Selamat datang di {$storeName}.",
+                    '',
+                    'Top up Mobile Legends legal, cepat & otomatis 24 jam.',
+                    '',
+                    '🍁 *DAFTAR HARGA*',
+                    $separator,
+                    '• *menu / pricelist* — Semua paket',
+                    ...$this->categoryGuideLines($session, $onlyGame, '•', '—'),
+                    '',
+                    '🔍 _Yuk, cek harga paket favorit kamu!_',
+                    '',
+                    '🛒 *CARA ORDER*',
+                    $separator,
+                    '1. Ketik *menu*',
+                    '2. Kirim *User ID & Server ID*',
+                    '3. Pilih nomor paket',
+                    '4. Konfirmasi *YA* & bayar via QRIS',
+                    '',
+                    '📌 *PERINTAH CEPAT*',
+                    $separator,
+                    '• *cekid 12345678 2021* — Cek akun',
+                    '• *ganti id* — Ganti akun',
+                    '• *cek INV-XXXX* — Cek transaksi',
+                    '• *format* — Panduan lengkap',
+                    '• *batal* — Batalkan sesi',
+                    '• *admin* — Customer service',
+                    '',
+                    $separator,
+                    '💎 Ketik *menu* untuk mulai order!',
+                    '',
+                    '🛡️ _100% Legal • Proses Cepat • 24/7_',
+                    '',
+                    "*{$storeName}* — _Your Gaming Partner_",
                 ];
 
                 $this->reply($session->phone, implode("\n", $lines));
@@ -1241,9 +1366,7 @@ class BotFlowService
             "━━━━━━━━━━━━━━━━\n",
             '🍁 *{ 1. LIHAT PRICELIST }*',
             '𖹭 *menu* / *pricelist* :: '.($games->count() > 1 ? 'pilih game & daftar harga' : 'semua paket'),
-            '𖹭 *diamond* :: khusus paket diamond',
-            '𖹭 *membership* :: Weekly Pass / Starlight / Twilight',
-            '𖹭 *first topup* :: paket pengisian pertama (bonus 2x)',
+            ...($games->count() === 1 ? $this->categoryGuideLines($session, $games->first()['name'], '𖹭', '::') : []),
             '𖹭 *pricelist 2* / *next* :: halaman berikutnya',
             "𖹭 *cari 86* / *harga 86 dm* :: cari paket\n",
             '⚡ *{ 2. CARA ORDER }*',
@@ -1270,6 +1393,9 @@ class BotFlowService
 
         $menuMap = $session->context['menu_map'] ?? [];
         $menuNumber = $this->intent->extractMenuNumber($text);
+        if ($menuNumber !== null) {
+            $menuNumber = (string) (int) $menuNumber;
+        }
         $selectedGame = $this->currentSelectedGame($session);
         $verified = $this->getVerifiedAccount($session);
         $targetRegion = $verified['region'] ?? null;
@@ -2545,40 +2671,51 @@ class BotFlowService
         $price = number_format($totalPrice, 0, ',', '.');
         $title = $this->formatProductMenuTitle($product);
         $itemLabel = $quantity > 1 ? "{$quantity}x {$title}" : $title;
-        $nicknameLine = ! empty($verified['nickname']) ? "𖹭 Nickname :: *{$verified['nickname']}*\n" : '';
-        $regionLine = $isMlbb && ! empty($verified['country'])
-            ? "𖹭 Region :: *{$verified['country']}* (*{$verified['region']}*)\n"
-            : '';
-        $gameLine = (! $isMlbb || $this->activeBotGames()->count() > 1)
-            ? "𖹭 Game :: *{$gameName}*\n"
-            : '';
         $accountDisplay = Transaction::formatAccountLabel($verified['game_id'], $verified['server_id'] ?? '');
-        $spec = Product::gameInputSpec($gameName);
-        $idLabel = $isMlbb ? 'ID Game' : $spec['id_label'];
-        $firstTopUpWarning = $isFirstTopUp
-            ? "\n⚠️ *PERHATIAN FIRST TOP UP ::*\n"
-                ."Anda *tidak dapat* membeli item ini jika akun sudah pernah membeli First Top Up di *tempat lain / in-game*.\n"
-                ."_(Pastikan bonus 2x masih ada di Shop in-game. Jika sudah pernah klaim lalu hanya masuk diamond pokok atau gagal, dana non-refundable jika sudah terkirim.)_\n"
-            : '';
-        $confirmPrompt = $isFirstTopUp
-            ? "Balas *OK* / *SAYA MENGERTI* / *YA* jika yakin belum pernah beli, untuk lanjut bayar QRIS ✅\n"
-            : "Data sudah benar? Balas *YA* untuk lanjut bayar QRIS ✅\n";
+        $idLabel = $isMlbb ? 'User ID' : Product::gameInputSpec($gameName)['id_label'];
+        $separator = '━━━━━━━━━━━━━━━━━━';
+        $storeName = $this->storeName();
+        $lines = ['📋 *KONFIRMASI PESANAN*', $separator, '', '👤 *Informasi Akun*'];
 
-        $this->reply(
-            $session->phone,
-            "📋 *KONFIRMASI PESANAN*\n"
-            ."━━━━━━━━━━━━━━━━\n"
-            .$gameLine
-            .$nicknameLine
-            .$regionLine
-            ."𖹭 {$idLabel} :: `{$accountDisplay}`\n"
-            ."𖹭 Item :: *{$itemLabel}*\n"
-            ."𖹭 Harga :: *Rp\u{00A0}{$price}*\n"
-            .$firstTopUpWarning
-            ."━━━━━━━━━━━━━━━━\n"
-            .$confirmPrompt
-            .'_(Ketik *tidak* / *ganti paket* untuk pilih ulang, *ganti id*, atau *batal*)_'
-        );
+        if (! $isMlbb || $this->activeBotGames()->count() > 1) {
+            $lines[] = "Game : {$gameName}";
+        }
+        if (! empty($verified['nickname'])) {
+            $lines[] = "Nickname : {$verified['nickname']}";
+        }
+        $lines[] = "{$idLabel} : {$accountDisplay}";
+        if ($isMlbb && ! empty($verified['country'])) {
+            $lines[] = "Region : {$verified['country']}";
+        }
+
+        $lines[] = '';
+        $lines[] = '🛒 *Detail Pesanan*';
+        $lines[] = "Item : {$itemLabel}";
+        $lines[] = "Total Bayar : *Rp{$price}*";
+        $lines[] = '';
+
+        if ($isFirstTopUp) {
+            $lines[] = '⚠️ *PERHATIAN FIRST TOP UP*';
+            $lines[] = 'Anda *tidak dapat* membeli item ini jika akun sudah pernah membeli First Top Up di *tempat lain / in-game*.';
+            $lines[] = '_(Pastikan bonus 2x masih ada di Shop in-game. Jika sudah pernah klaim lalu hanya masuk diamond pokok atau gagal, dana non-refundable jika sudah terkirim.)_';
+            $lines[] = '';
+        }
+
+        $lines[] = $separator;
+        $lines[] = 'Pastikan detail pesanan sudah benar.';
+        $lines[] = '';
+        $lines[] = $isFirstTopUp
+            ? '✅ Balas *YA* untuk bayar via QRIS jika yakin belum pernah membeli First Top Up. Balasan *OK* atau *SAYA MENGERTI* juga bisa digunakan.'
+            : '✅ Balas *YA* untuk bayar via QRIS.';
+        $lines[] = '';
+        $lines[] = '📌 *Menu Lainnya*';
+        $lines[] = '• *tidak / ganti paket* — Pilih ulang paket';
+        $lines[] = '• *ganti id* — Ganti akun';
+        $lines[] = '• *batal* — Batalkan pesanan';
+        $lines[] = '';
+        $lines[] = "*{$storeName}* — _Your Gaming Partner_";
+
+        $this->reply($session->phone, implode("\n", $lines));
     }
 
     private function replyLatestOrderStatus(string $phone): void
@@ -2625,13 +2762,23 @@ class BotFlowService
         $this->reply($phone, $msg);
     }
 
-    private function handleFailedOrderChoiceInput(BotSession $session, string $text, string $lower): bool
+    private function handleFailedOrderChoiceInput(BotSession $session, string $text, string $lower, ?string $targetInvoiceNo): bool
     {
+        if ($session->state === BotSession::STATE_AWAITING_REFUND_ACCOUNT) {
+            return false;
+        }
+
         $isChoiceState = $session->state === BotSession::STATE_FAILED_ORDER_CHOICE;
+        if (! $isChoiceState && $targetInvoiceNo === null) {
+            return false;
+        }
+
         $isGlobalChoice = in_array($lower, ['1', 'lanjut global', 'global', 'tukar diamond', 'diamond reguler'], true)
             || ($isChoiceState && $this->intent->isConfirmIntent($lower));
+        $destination = $this->parseRefundDestination($text);
         $isRefundChoice = in_array($lower, ['2', 'refund'], true)
-            || ($isChoiceState && (bool) preg_match('/\b(dana|ovo|gopay|shopeepay|spay|linkaja|bca|bri|bni|mandiri|bsi|cimb|seabank|jago|permata|danamon|refund|\d{8,18})\b/i', $text))
+            || ($isChoiceState && ($destination !== null || str_contains($text, '|')))
+            || ($targetInvoiceNo !== null && $destination !== null)
             || (bool) preg_match('/^(?:2|minta\s+refund|pilih\s+refund|refund\s+ke)\b/iu', $lower);
 
         if (! $isGlobalChoice && ! $isRefundChoice) {
@@ -2643,13 +2790,18 @@ class BotFlowService
             ->where('customer_phone', $session->phone)
             ->where('payment_status', Transaction::PAY_PAID)
             ->where('order_status', Transaction::ORDER_FAILED)
-            ->when($failedId, fn ($q) => $q->where('id', $failedId))
+            ->when($targetInvoiceNo !== null, fn ($q) => $q->where('invoice_no', $targetInvoiceNo), fn ($q) => $q->where('id', $failedId))
             ->where('updated_at', '>=', now()->subDay())
-            ->latest('id')
             ->first();
 
         if (! $failedTrx) {
             return false;
+        }
+
+        if ($failedTrx->refundDestination() !== null) {
+            $this->reply($session->phone, "Tujuan refund untuk *{$failedTrx->invoice_no}* sudah tercatat dan sedang menunggu admin. Ketik *admin* jika perlu bantuan.");
+
+            return true;
         }
 
         if ($isGlobalChoice) {
@@ -2666,91 +2818,122 @@ class BotFlowService
             return true;
         }
 
-        if (! $this->hasRefundDestination($text)) {
-            $total = number_format($failedTrx->sell_price, 0, ',', '.');
+        if (! $failedTrx->canRequestFullRefund()) {
+            $this->reply($session->phone, "Refund *{$failedTrx->invoice_no}* memerlukan pengecekan per unit. Ketik *admin* untuk bantuan.");
+
+            return true;
+        }
+
+        if ($destination === null) {
             $session->update([
                 'state' => BotSession::STATE_AWAITING_REFUND_ACCOUNT,
                 'context' => ['failed_transaction_id' => $failedTrx->id],
                 'expires_at' => now()->addHours(24),
             ]);
 
-            $this->reply(
-                $session->phone,
-                "Baik kak, untuk proses *refund 100%* invoice *{$failedTrx->invoice_no}* (*Rp\u{00A0}{$total}*), silakan kirim *Nama E-Wallet / Bank + Nomor Rekening + Atas Nama* ya 🙏\n"
-                .'Contoh: `DANA 081234567890 a.n Budi`'
-            );
+            $this->promptForRefundDestination($session, $failedTrx);
 
             return true;
         }
 
-        $this->finalizeRefundRequest($session, $failedTrx, $text);
+        $this->finalizeRefundRequest($session, $failedTrx, $destination);
 
         return true;
     }
 
-    private function handleRefundAccountInput(BotSession $session, string $text): void
+    private function handleRefundAccountInput(BotSession $session, string $text, ?string $targetInvoiceNo): void
     {
         $failedId = $session->context['failed_transaction_id'] ?? null;
         $failedTrx = Transaction::query()
             ->where('customer_phone', $session->phone)
             ->where('payment_status', Transaction::PAY_PAID)
             ->where('order_status', Transaction::ORDER_FAILED)
-            ->when($failedId, fn ($q) => $q->where('id', $failedId))
-            ->latest('id')
+            ->where('id', $failedId)
             ->first();
 
-        if (! $failedTrx) {
+        if (! $failedTrx || ! $failedTrx->canRequestFullRefund()) {
             $session->resetState();
-            $this->replyLatestOrderStatus($session->phone);
+            $this->reply($session->phone, 'Permintaan refund ini tidak lagi tersedia. Ketik *admin* jika perlu bantuan.');
 
             return;
         }
 
-        if (! $this->hasRefundDestination($text)) {
-            $this->reply(
-                $session->phone,
-                "Format tujuan refund belum lengkap kak. Mohon sertakan *Nama E-Wallet / Bank + Nomor Rekening* ya 🙏\n"
-                .'Contoh: `DANA 081234567890 a.n Budi` (atau ketik *batal*).'
-            );
+        if ($targetInvoiceNo !== null && $targetInvoiceNo !== $failedTrx->invoice_no) {
+            $this->reply($session->phone, "Sesi refund ini untuk *{$failedTrx->invoice_no}*. Gunakan balasan pada pesan invoice tersebut atau ketik *batal* untuk keluar.");
 
             return;
         }
 
-        $this->finalizeRefundRequest($session, $failedTrx, $text);
-    }
+        $destination = $this->parseRefundDestination($text);
+        if ($destination === null) {
+            $this->promptForRefundDestination($session, $failedTrx);
 
-    private function hasRefundDestination(string $text): bool
-    {
-        if (preg_match('/\d{8,18}/', $text) === 1) {
-            return true;
+            return;
         }
 
-        return preg_match('/\b(?:dana|ovo|gopay|shopeepay|spay|linkaja|bca|bri|bni|mandiri|bsi|cimb|seabank|jago|permata|danamon)\b/i', $text) === 1
-            && preg_match('/\d{6,18}/', $text) === 1;
+        $this->finalizeRefundRequest($session, $failedTrx, $destination);
     }
 
-    private function finalizeRefundRequest(BotSession $session, Transaction $failedTrx, string $details): void
+    private function promptForRefundDestination(BotSession $session, Transaction $transaction): void
     {
-        $total = number_format($failedTrx->sell_price, 0, ',', '.');
-        $cleanDetails = Str::limit(trim($details), 120);
-
-        $failedTrx->update([
-            'fail_reason' => trim(($failedTrx->fail_reason ?? '').' | Pembeli minta refund: '.$cleanDetails),
-        ]);
-        $session->resetState();
-
+        $total = number_format($transaction->sell_price, 0, ',', '.');
         $this->reply(
             $session->phone,
-            "🙏 Baik kak, permintaan refund untuk *{$failedTrx->invoice_no}* sebesar *Rp\u{00A0}{$total}* ke *{$cleanDetails}* sudah kami catat untuk Admin.\n"
-            .'Mohon tunggu sebentar, dana akan segera dikembalikan 100%!'
+            "Untuk refund *{$transaction->invoice_no}* sebesar *Rp{$total}*, kirim ketiga data ini dalam satu pesan:\n\n"
+            ."*Bank / E-Wallet | Nomor Rekening / HP | Nama Pemilik*\n"
+            ."Contoh: `DANA | 081234567890 | Budi`\n\n"
+            .'Jangan kirim PIN, OTP, atau kata sandi. Ketik *batal* untuk keluar.'
         );
+    }
 
+    /** @return array{provider: string, account_number: string, account_holder: string}|null */
+    private function parseRefundDestination(string $text): ?array
+    {
+        $parts = array_map('trim', explode('|', $text));
+        if (count($parts) !== 3) {
+            return null;
+        }
+
+        [$provider, $accountNumber, $accountHolder] = $parts;
+        if (! preg_match("/\A[\p{L}\p{N} .&'()-]{1,60}\z/u", $provider)
+            || ! preg_match('/\p{L}/u', $provider)
+            || ! preg_match('/\A\d{6,20}\z/', $accountNumber)
+            || ! preg_match("/\A[\p{L}\p{M} .’'(),-]{1,100}\z/u", $accountHolder)
+            || ! preg_match('/\p{L}/u', $accountHolder)) {
+            return null;
+        }
+
+        return ['provider' => $provider, 'account_number' => $accountNumber, 'account_holder' => $accountHolder];
+    }
+
+    /** @param array{provider: string, account_number: string, account_holder: string} $destination */
+    private function finalizeRefundRequest(BotSession $session, Transaction $failedTrx, array $destination): void
+    {
+        $recorded = DB::transaction(function () use ($session, $failedTrx, $destination): bool {
+            $transaction = Transaction::query()->where('customer_phone', $session->phone)->lockForUpdate()->find($failedTrx->id);
+            if (! $transaction || ! $transaction->canRequestFullRefund() || $transaction->refundDestination() !== null) {
+                return false;
+            }
+
+            $transaction->update(['refund_destination' => $destination]);
+
+            return true;
+        });
+        $session->resetState();
+
+        if (! $recorded) {
+            $this->reply($session->phone, 'Tujuan refund sudah tercatat atau transaksi tidak lagi memenuhi syarat. Ketik *admin* jika perlu bantuan.');
+
+            return;
+        }
+
+        $total = number_format($failedTrx->sell_price, 0, ',', '.');
+        $this->reply($session->phone, "Tujuan refund untuk *{$failedTrx->invoice_no}* sebesar *Rp{$total}* sudah tercatat. Mohon tunggu admin memproses pengembalian dana. 🙏");
         $this->adminAlert->notify(
             "💸 *PERMINTAAN REFUND PEMBELI*\n"
             ."Invoice: `{$failedTrx->invoice_no}`\n"
-            ."WA Pembeli: {$session->phone}\n"
-            ."Nominal: *Rp {$total}*\n"
-            ."Tujuan: {$cleanDetails}"
+            ."Nominal: *Rp{$total}*\n"
+            .'Lihat tujuan refund pada detail transaksi di Backoffice.'
         );
     }
 

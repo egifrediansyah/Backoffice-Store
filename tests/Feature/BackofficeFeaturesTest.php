@@ -412,6 +412,16 @@ class BackofficeFeaturesTest extends TestCase
         ]);
         $filteredUrl = route('admin.products.index', ['category' => 'membership', 'region' => 'ID']);
 
+        Http::fake();
+        $this->actingAs($owner)
+            ->get($filteredUrl)
+            ->assertOk()
+            ->assertSee('name="category" aria-label="Kategori MLWDP"', false)
+            ->assertSee('value="first_topup"', false)
+            ->assertSee('aria-label="Region MLWDP"', false)
+            ->assertSeeText('Edit Region & Kategori', false)
+            ->assertSee('type="submit" form="product-'.$product->id.'"', false);
+
         $this->actingAs($owner)
             ->from($filteredUrl)
             ->put(route('admin.products.update', $product), [
@@ -423,7 +433,39 @@ class BackofficeFeaturesTest extends TestCase
             ->assertRedirect($filteredUrl.'#produk-toko')
             ->assertSessionHas('success');
 
-        $this->assertDatabaseHas('products', ['id' => $product->id, 'sell_price' => 23000]);
+        $this->putJson(route('admin.products.update', $product), [
+            'provider_code' => $product->provider_code,
+            'name' => $product->name,
+            'category' => 'invalid_category',
+            'sell_price' => 23000,
+            'is_active' => true,
+        ])->assertUnprocessable()->assertJsonValidationErrors('category');
+
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'sell_price' => 23000,
+            'category' => 'membership',
+            'has_custom_category' => false,
+            'region' => 'ID',
+            'has_custom_region' => false,
+        ]);
+
+        $this->from($filteredUrl)->put(route('admin.products.update', $product), [
+            'provider_code' => $product->provider_code,
+            'name' => $product->name,
+            'category' => 'first_topup',
+            'region' => 'my',
+            'sell_price' => 23000,
+            'is_active' => true,
+        ])->assertRedirect($filteredUrl.'#produk-toko');
+
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'region' => 'MY',
+            'has_custom_region' => true,
+            'category' => 'first_topup',
+            'has_custom_category' => true,
+        ]);
     }
 
     public function test_bulk_action_with_apply_filtered_updates_all_pages_for_a_game(): void

@@ -12,6 +12,15 @@ class Product extends Model
 
     public const REGION_GLOBAL = 'GLOBAL';
 
+    public const CATEGORY_LABELS = [
+        'diamond' => 'Diamond',
+        'membership' => 'Membership & Pass',
+        'first_topup' => 'First Top Up',
+        'voucher' => 'Voucher',
+        'pulsa_data' => 'Pulsa & Data',
+        'ppob_ewallet' => 'PPOB & E-Wallet',
+    ];
+
     /**
      * @var array<string, string>
      */
@@ -39,6 +48,8 @@ class Product extends Model
         'name',
         'has_custom_name',
         'category',
+        'has_custom_category',
+        'has_custom_region',
         'region',
         'cost_price',
         'sell_price',
@@ -61,6 +72,8 @@ class Product extends Model
             'cost_price' => 'integer',
             'sell_price' => 'integer',
             'has_custom_name' => 'boolean',
+            'has_custom_category' => 'boolean',
+            'has_custom_region' => 'boolean',
             'has_manual_price' => 'boolean',
             'markup_percent' => 'decimal:2',
             'is_active' => 'boolean',

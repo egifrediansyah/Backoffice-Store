@@ -265,6 +265,24 @@
     <div>
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sticky top-5 space-y-3">
             <h3 class="text-sm font-bold text-slate-800">Tindakan Operator</h3>
+            @if(auth()->user()?->hasPermission('transactions.action') && ($destination = $transaction->refundDestination()))
+                <div class="rounded-xl border border-slate-200 p-3 text-xs text-slate-700 space-y-2">
+                    <h4 class="font-semibold text-slate-900">Tujuan Refund</h4>
+                    <dl class="space-y-1">
+                        <div><dt class="inline font-semibold">Bank / E-Wallet:</dt> <dd class="inline break-words">{{ $destination['provider'] }}</dd></div>
+                        <div><dt class="inline font-semibold">Nomor Rekening / HP:</dt> <dd class="inline font-mono">{{ $destination['account_number'] }}</dd></div>
+                        <div><dt class="inline font-semibold">Nama Pemilik:</dt> <dd class="inline break-words">{{ $destination['account_holder'] }}</dd></div>
+                        <div><dt class="inline font-semibold">Nominal:</dt> <dd class="inline">Rp{{ number_format($transaction->sell_price, 0, ',', '.') }}</dd></div>
+                        @if($transaction->refunded_at)
+                            <div><dt class="inline font-semibold">Dikonfirmasi:</dt> <dd class="inline">{{ $transaction->refunded_at->format('d M Y H:i:s') }}</dd></div>
+                        @elseif($transaction->canRequestFullRefund())
+                            <p>Verifikasi status terakhir di supplier dan nama penerima di aplikasi bank sebelum transfer.</p>
+                        @else
+                            <p>Jangan transfer: transaksi tidak lagi memenuhi syarat refund penuh.</p>
+                        @endif
+                    </dl>
+                </div>
+            @endif
             @include('admin.transactions._actions', ['trx' => $transaction, 'showDetailLink' => false])
         </div>
     </div>

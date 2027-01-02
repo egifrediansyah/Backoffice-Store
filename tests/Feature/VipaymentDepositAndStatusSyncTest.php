@@ -154,6 +154,20 @@ class VipaymentDepositAndStatusSyncTest extends TestCase
         $this->assertSame('Zone tujuan salah.', $failedTrx->fail_reason);
 
         Queue::assertPushed(SendWhatsappJob::class, 2);
+        Queue::assertPushed(SendWhatsappJob::class, function (SendWhatsappJob $job) use ($failedTrx): bool {
+            if ($job->phone !== $failedTrx->customer_phone) {
+                return false;
+            }
+
+            $this->assertStringStartsWith('⚠️ *PESANAN MEMERLUKAN TINDAKAN*', $job->message);
+            $this->assertStringContainsString("Invoice : {$failedTrx->invoice_no}\nNickname : Tester\nUser ID : 12345678 (1234)", $job->message);
+            $this->assertStringContainsString('Total Bayar : *Rp32.700*', $job->message);
+            $this->assertStringContainsString('2️⃣ *Refund 100%*', $job->message);
+            $this->assertStringContainsString('Balas *2* untuk melanjutkan.', $job->message);
+            $this->assertStringNotContainsString('1️⃣', $job->message);
+
+            return true;
+        });
     }
 
     public function test_sync_order_status_job_reschedules_when_pending_and_updates_when_done(): void
