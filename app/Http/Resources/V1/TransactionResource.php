@@ -37,7 +37,7 @@ class TransactionResource extends JsonResource
             'supplier_trx_id' => $this->supplier_trx_id,
             'supplier_provider' => $this->supplier_provider,
             'serial_number' => $this->serial_number,
-            'fail_reason' => $this->fail_reason,
+            'fail_reason' => $this->failureReasonForDisplay(),
             'unit_results' => $this->unit_results,
             'payment_expired_at' => $this->payment_expired_at?->toIso8601String(),
             'paid_at' => $this->paid_at?->toIso8601String(),

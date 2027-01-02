@@ -155,6 +155,7 @@
             @forelse($transactions as $trx)
                 @php
                     $diag = $trx->diagnosis();
+                    $refundStatus = $trx->refundStatusForDisplay();
                     $unitSummary = $trx->unitSummary();
                     $needsAction = $trx->payment_status === 'PAID' && $trx->order_status === 'FAILED';
 
@@ -256,8 +257,8 @@
 
                     <td class="p-3.5 space-y-2">
                         <div class="flex flex-wrap items-center gap-1.5">
-                            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold {{ $payBadge }}">Bayar: {{ $trx->payment_status }}</span>
-                            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold {{ $orderBadge }}">Order: {{ $trx->order_status }}</span>
+                            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold {{ $payBadge }}">{{ $trx->payment_status === 'PAID' ? 'Pembayaran diterima' : 'Bayar: '.$trx->payment_status }}</span>
+                            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold {{ $orderBadge }}">{{ $trx->order_status === 'FAILED' ? 'Top-up gagal' : 'Order: '.$trx->order_status }}</span>
                         </div>
 
                         {{-- Kartu Alasan & Diagnosis --}}
@@ -267,24 +268,47 @@
                                 <span>{{ $diag['title'] }}</span>
                             </div>
                             <div class="text-[11px] leading-relaxed opacity-90">{{ $diag['detail'] }}</div>
-                            @if($diag['recommendation'])
+                            @if($diag['recommendation'] && ! $refundStatus)
                                 <div class="text-[11px] font-medium pt-0.5 border-t border-current/10">
                                     Saran: {{ $diag['recommendation'] }}
                                 </div>
                             @endif
                             @if($diag['raw_reason'] && $diag['raw_reason'] !== $diag['detail'])
-                                <div class="text-[10px] font-mono opacity-80 break-all pt-0.5">
-                                    Pesan sistem: {{ $diag['raw_reason'] }}
-                                </div>
+                                <dl class="rounded-lg border border-current/15 bg-white/70 px-2 py-1.5">
+                                    <dt class="text-[10px] font-semibold">{{ $trx->order_status === 'FAILED' && in_array($trx->payment_status, ['PAID', 'REFUNDED'], true) ? 'Respons supplier' : 'Keterangan sistem' }}</dt>
+                                    <dd class="mt-0.5 break-words text-xs font-medium">{{ $diag['raw_reason'] }}</dd>
+                                </dl>
                             @endif
                         </div>
 
-                        @if($trx->supplier_trx_id || $trx->serial_number)
+                        @if($refundStatus)
+                            <dl class="rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-950">
+                                <dt class="text-[10px] font-semibold uppercase tracking-wide">Pengembalian dana</dt>
+                                <dd class="mt-1 text-xs font-medium">{{ $refundStatus }}</dd>
+                            </dl>
+                            @if(auth()->user()?->hasPermission('transactions.action') && ($legacyDestination = $trx->legacyRefundDestinationFields()))
+                                <dl class="mt-2 rounded-lg border border-amber-200 bg-white/80 p-2.5 text-xs text-slate-800">
+                                    <dt class="font-semibold">Tujuan refund (catatan pembeli)</dt>
+                                    <dd class="mt-1.5">
+                                        <dl class="space-y-1">
+                                            @foreach($legacyDestination as $label => $value)
+                                                <div>
+                                                    <dt class="inline font-medium text-slate-600">{{ $label }}:</dt>
+                                                    <dd class="inline break-words font-semibold">{{ $value }}</dd>
+                                                </div>
+                                            @endforeach
+                                        </dl>
+                                    </dd>
+                                </dl>
+                            @endif
+                        @endif
+
+                        @if($trx->supplier_trx_id || ($trx->order_status === 'SUCCESS' && $trx->serial_number))
                             <div class="text-[11px] text-slate-500 space-y-0.5">
                                 @if($trx->supplier_trx_id)
                                     <div class="font-mono">TRX Supplier: {{ $trx->supplier_trx_id }}</div>
                                 @endif
-                                @if($trx->serial_number)
+                                @if($trx->order_status === 'SUCCESS' && $trx->serial_number)
                                     <div class="text-emerald-700 font-mono break-all">SN: {{ $trx->serial_number }}</div>
                                 @endif
                             </div>

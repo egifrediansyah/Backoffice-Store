@@ -507,7 +507,7 @@ class VipaymentStatusSyncService
 
         $accountLabel = $trx->formattedAccountLabel();
         $total = number_format($trx->sell_price, 0, ',', '.');
-        $rawReason = trim((string) ($trx->fail_reason ?? 'Kendala supplier'));
+        $rawReason = $trx->failureReasonForDisplay() ?? 'Kendala supplier';
         $isCrossBorder = stripos($rawReason, 'CROSS_BORDER') !== false || stripos($rawReason, 'region') !== false;
         $isDoubleDiamondLimit = stripos($rawReason, 'DOUBLE_DIAMOND_LIMIT') !== false;
         $isFirstTopUp = $this->isFirstTopUpTransaction($trx);

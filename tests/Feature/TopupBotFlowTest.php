@@ -1524,7 +1524,14 @@ class TopupBotFlowTest extends TestCase
             'message' => 'sudah bayar',
         ])->assertOk();
         $reply1 = ChatLog::query()->where('phone', $phone)->where('direction', 'OUT')->latest('id')->firstOrFail()->message;
-        $this->assertStringContainsString('kode unik *45*', $reply1);
+        $this->assertSame(
+            "🙏 *Terima kasih!*\n\n"
+            ."Konfirmasi pembayaran untuk invoice *INV-20261206-CLAIM1* telah kami terima.\n\n"
+            ."Saat ini, sistem belum mendeteksi pembayaran dengan nominal *Rp27.545* (termasuk kode unik 45).\n\n"
+            ."⏳ Jika saldo sudah terpotong, mohon tunggu 1–2 menit. Apabila pembayaran belum terverifikasi, admin akan membantu melakukan pengecekan.\n\n"
+            .'Terima kasih atas kesabaran Anda!',
+            $reply1,
+        );
 
         // Claim #2: explicitly states mutasi is not yet detected & asks for transfer proof
         $this->postJson('/api/webhooks/starsender', [

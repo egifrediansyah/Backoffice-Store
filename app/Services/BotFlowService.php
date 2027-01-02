@@ -2239,9 +2239,11 @@ class BotFlowService
         }
 
         $replyMessage = $unpaid->unique_code > 0
-            ? "🙏 Terima kasih! Klaim pembayaran untuk invoice *{$unpaid->invoice_no}* sudah kami catat.\n"
-                ."Pengecekan otomatis sementara belum menemukan mutasi *PAS sebesar Rp\u{00A0}{$total}* (termasuk kode unik *{$unpaid->unique_code}*) di *GoPay Merchant* kami.\n"
-                .'_(Jika dana sudah terpotong tapi belum diproses dalam 1–2 menit, mohon tunggu admin cek mutasi ya!)_'
+            ? "🙏 *Terima kasih!*\n\n"
+                ."Konfirmasi pembayaran untuk invoice *{$unpaid->invoice_no}* telah kami terima.\n\n"
+                ."Saat ini, sistem belum mendeteksi pembayaran dengan nominal *Rp{$total}* (termasuk kode unik {$unpaid->unique_code}).\n\n"
+                ."⏳ Jika saldo sudah terpotong, mohon tunggu 1–2 menit. Apabila pembayaran belum terverifikasi, admin akan membantu melakukan pengecekan.\n\n"
+                .'Terima kasih atas kesabaran Anda!'
             : "🙏 Terima kasih! Konfirmasi pembayaran untuk invoice *{$unpaid->invoice_no}* (*Rp {$total}*) sudah kami terima.\nMohon tunggu sebentar, admin sedang mengecek mutasi & memproses topup kamu!";
 
         $this->reply($phone, $replyMessage);
